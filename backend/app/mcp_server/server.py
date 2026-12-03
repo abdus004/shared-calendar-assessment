@@ -27,12 +27,13 @@ def build_transport_security(allowed_hosts: list[str]) -> TransportSecuritySetti
 def create_mcp_server(settings: Settings | None = None) -> FastMCP:
     """Create and configure the stateless FastMCP server."""
     cfg = settings or get_settings()
+    allowed_hosts = cfg.validate_mcp_host_config()
     server = FastMCP(
         name="shared-calendar",
         stateless_http=True,
         json_response=True,
         streamable_http_path="/",
-        transport_security=build_transport_security(cfg.mcp_allowed_hosts_list),
+        transport_security=build_transport_security(allowed_hosts),
     )
     register_tools(server)
     return server

@@ -9,13 +9,14 @@ import pytest
 
 
 BASE_URL = os.environ.get("MCP_TEST_BASE_URL", "").rstrip("/")
+MCP_TEST_BEARER_TOKEN = os.environ.get("MCP_TEST_BEARER_TOKEN", "")
 pytestmark = pytest.mark.skipif(
-    not BASE_URL,
-    reason="MCP_TEST_BASE_URL must be set to the deployed backend HTTPS origin",
+    not BASE_URL or not MCP_TEST_BEARER_TOKEN,
+    reason="MCP_TEST_BASE_URL and a locally issued MCP_TEST_BEARER_TOKEN are required",
 )
 
 MCP_HEADERS = {
-    "Authorization": "Bearer mcp_test_key_12345",
+    "Authorization": f"Bearer {MCP_TEST_BEARER_TOKEN}",
     "Accept": "application/json, text/event-stream",
     "Content-Type": "application/json",
 }

@@ -1,3 +1,64 @@
+# T-005 Database-backed MCP Authentication — 2026-12-03
+
+## Overall status
+
+`IMPLEMENTED` and `LOCALLY TESTED` on `feat/mcp-db-auth`. No commit, push, deployment, or live verification was made, per owner instruction. Current HEAD remains `935e4a1985028b4a7a58b5a0b57777a28e782d66`.
+
+## Completed
+
+- Replaced the `/mcp` format-only bearer middleware with per-request key lookup, HMAC-SHA256 verification using `MCP_KEY_PEPPER`, expiry/revocation checks, and user/allow-list/disabled/Google-subject binding checks.
+- Added lazy, timezone-aware MongoDB access. No connection occurs at import; missing `MONGODB_URI`, `MONGODB_DB`, or pepper fails closed (503 for MCP auth when configuration/database is unavailable).
+- Added 32-byte CSPRNG key issuance in the approved `mcp_<key_id>_<secret>` format, unique key IDs, 30-day expiry, one-time CLI plaintext output, and a revocation CLI. Mongo stores only the HMAC digest.
+- Added request-scoped identity, `whoami`, audit records containing key ID/user/tool/time (not credentials or MCP payloads), and tests for bearer/session separation and identity spoofing.
+- Added `S-02` in `docs/DECISIONS.md`; `MCP_KEY_PEPPER`, `MONGODB_URI`, and `MONGODB_DB` were already listed in `backend/.env.example`, so it was not changed.
+
+## Files created or modified
+
+- Modified: `backend/app/config.py`, `backend/app/main.py`, `backend/app/mcp_server/asgi.py`, `backend/app/mcp_server/tools.py`, `backend/tests/integration/test_mcp_mount.py`, `backend/tests/integration/test_mcp_mount_live.py`, `docs/DECISIONS.md`, this handoff.
+- Created: `backend/app/db.py`, `backend/app/security/__init__.py`, `backend/app/security/crypto.py`, `backend/app/security/mcp_keys.py`, `backend/scripts/issue_mcp_key.py`, `backend/scripts/revoke_mcp_key.py`, `backend/tests/unit/test_mcp_keys.py`.
+- `backend/.gitignore` was pre-existing untracked and was not opened for editing, staged, or modified.
+- No actual secret values were printed, copied into the repository, or included in this handoff. The actual `backend/.env` file was not edited.
+
+## Tests
+
+From `backend/`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+Final command: `.\.venv\Scripts\python.exe -m pytest -q -rs`. Result: **50 passed, 2 skipped**. Skips are the real-Atlas lock test (requires `MONGODB_TEST_URI`) and deployed MCP live test (requires locally supplied `MCP_TEST_BASE_URL` and `MCP_TEST_BEARER_TOKEN`). All ordinary database tests use mongomock. Atlas was not contacted. The focused auth/mount command previously passed: `22 passed` before the final audit-label test was added.
+
+`git diff --check` passed. A sandboxed ASGI test attempt stalled creating Windows asyncio's local socket pair; rerunning the focused integration suite with local execution permission passed. The full suite was run with that permission and passed.
+
+## Authentication flow and limits
+
+- Only `Authorization: Bearer mcp_<16-lowercase-hex-id>_<43-url-safe-chars>` reaches Mongo lookup. The complete token is HMACed with the server pepper and compared with `hmac.compare_digest`; unknown IDs use a dummy hash comparison.
+- Authentication rechecks expiry, revocation, current user record, allow-list, disabled flag, current email binding, and `google_sub` for each request; `last_used_at` is updated conditionally. There is no identity cache. Identity is passed from that credential into request-scoped state and used by `whoami`; client identity headers/parameters are ignored.
+- Credential fields follow D-10. Issuance finds exactly one case-insensitive `users.email` record and requires nonempty `google_sub`, not-disabled state, and an allow-listed email. This repository has no user model or Google OAuth/session routes yet. T-006 must create users only after Google verification and retain the fields `_id`, `email`, `google_sub`, and optional `disabled` used here.
+- Browser cookies alone fail `/mcp` with 401. The MCP middleware matches only `/mcp` and descendants. There are currently no `/auth/*` routes, so browser-route bearer rejection could only be scope-tested (auth-like paths bypass MCP middleware); T-006 must keep browser routes session-only.
+- No Atlas integration or live MCP test was run. The deployed Vercel backend still uses its previously deployed code until a reviewed deployment; this branch is not deployed.
+
+## Issuance and revocation
+
+From `backend/`, after T-006 has created an allow-listed Google-authenticated user and server environment variables are configured:
+
+```powershell
+python scripts/issue_mcp_key.py alice@example.com --label claude-alice
+python scripts/revoke_mcp_key.py <key_id>
+```
+
+The issue command prints the complete key once. Store it securely at the terminal; the repository and audit store never persist it. Revocation sets `revoked_at` and is checked on each following request.
+
+## Branch and next action
+
+- Branch: `feat/mcp-db-auth`; HEAD `935e4a1985028b4a7a58b5a0b57777a28e782d66`, same as its current local base before these uncommitted edits.
+- No commit/push was performed because review is required first. No Vercel configuration or deployment was changed.
+- Worktree includes only the listed T-005 edits plus the pre-existing untracked `backend/.gitignore`.
+- Exact next action: review this diff and the user-schema assumptions; then decide whether to approve a commit. Do not start T-006 or deploy from this branch.
+
+---
+
 # T-004 Live MCP Verification Addendum — 2026-12-03
 
 This addendum supersedes the earlier T-004 deployment status below where it says no Vercel project, deployment, or live URL test was available.
@@ -164,3 +225,47 @@ T-002 uses the existing frozen stack. Test environment variables: `MONGODB_TEST_
 4. Hand T-002's module interfaces to T-009 for backend wiring. Do not start T-004 or another task.
 
 Usage meter: unavailable in this session; no percentage is estimated.
+
+## T-005 Security Remediation — 2026-12-03
+
+### Status
+
+`IMPLEMENTED` and `LOCALLY TESTED` on `feat/mcp-db-auth`. Remediation remains uncommitted, unpushed, and undeployed per owner instruction. HEAD is `935e4a1985028b4a7a58b5a0b57777a28e782d66`.
+
+### Review findings addressed
+
+- Added `MCP_MAX_REQUEST_BODY_BYTES` (default 1 MiB) and a bounded ASGI body reader. It counts actual streamed bytes before extending its buffer, rejects over-limit bodies with 413, rejects malformed/duplicate/inconsistent Content-Length and Content-Length plus Transfer-Encoding, and caps zero-byte chunk count. Missing Content-Length is measured from the stream; misleading short lengths cannot bypass the cap.
+- Added strict user schema checks: `disabled` must be a real boolean and exactly `False`; email and `google_sub` must be nonempty, trimmed strings for both key issuance and authentication.
+- Google provenance is explicitly **pending T-006**. T-005 checks stored field shape and credential/current-user equality only. T-006 must populate `users.google_sub` solely after successful Google identity-token verification. No Google verification was invented here.
+- Added credential-index initialization to application startup before MCP is served. It detects duplicate IDs, creates or verifies a unique `key_id` index (including the existing default index name), and fails startup closed on index errors. Issuance and revocation also verify the index. Revocation checks the exact match count before updating.
+- Production host configuration now fails if `APP_ENV=production` or Vercel `VERCEL_ENV=production` and `MCP_ALLOWED_HOSTS` is missing, empty, comma-only, or wildcard. Local development defaults to localhost/testserver; `backend/.env.example` documents the local setting and 1 MiB cap. Production Vercel values were not inspected or verified.
+- Duplicate Authorization headers are rejected with 400 before authentication. Missing Authorization remains 401.
+- Kept the conditional `last_used_at` update on every authenticated request; Mongo write errors fail authentication closed. Tests cover a simulated write error and revocation winning before the conditional update.
+
+### Files changed for remediation
+
+- `backend/app/config.py`
+- `backend/app/main.py`
+- `backend/app/mcp_server/asgi.py`
+- `backend/app/mcp_server/server.py`
+- `backend/app/security/mcp_keys.py`
+- `backend/.env.example`
+- `backend/tests/unit/test_mcp_asgi_limits.py` (new)
+- `backend/tests/unit/test_mcp_keys.py`
+- `docs/DECISIONS.md` (append-only S-03)
+- `docs/handoffs/HANDOFF-codex-1.md` (this checkpoint)
+
+The pre-existing untracked `backend/.gitignore` was not modified. Central `docs/HANDOFF.md` and `docs/TASK_BOARD.md` were not modified. No secret or environment value was read into this report.
+
+### Verification
+
+From `backend/`, `.\.venv\Scripts\python.exe -m pytest -q -rs` returned **93 passed, 2 skipped**. Skips: `tests/integration/test_locks_atlas.py` because `MONGODB_TEST_URI` is not configured; `tests/integration/test_mcp_mount_live.py` because `MCP_TEST_BASE_URL` and a locally issued `MCP_TEST_BEARER_TOKEN` are not configured. All tests in this run were local; Mongo-backed unit tests use mongomock. Atlas and deployed MCP were not tested.
+
+`.\.venv\Scripts\python.exe -m compileall -q app tests` passed. Repository `git diff --check` passed; Git emitted only existing line-ending conversion warnings.
+
+### Remaining limitations and next action
+
+1. T-006 must implement and test Google identity-token verification and guarantee only verified subjects are stored in `users.google_sub` before key issuance is eligible for production use.
+2. Configure `APP_ENV=production` (or rely on Vercel's `VERCEL_ENV=production`) and the exact backend hostname in `MCP_ALLOWED_HOSTS`; production settings have not been inspected.
+3. Run real Atlas coverage for unique-index startup/failure, concurrent credential update/revocation, and BSON datetime behavior when `MONGODB_TEST_URI` is available.
+4. Owner reviews this uncommitted diff. Do not commit, push, merge, deploy, or start T-006 until directed.
