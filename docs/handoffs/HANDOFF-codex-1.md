@@ -1,3 +1,62 @@
+# T-004 Takeover Handoff — 2026-12-03
+
+## Overall status
+
+`LOCALLY TESTED` for the local T-001 mount suite. T-004 is partially complete; it is not `DEPLOYED` or `INTEGRATION TESTED` because T-003 Vercel setup is not done. The owner confirmed T-003 is incomplete. No deployment or live URL test is claimed.
+
+## Completed
+
+- Confirmed remote `feat/backend-mcp-skeleton` at `4813e29bd764ed2b717cc170d5f21bcb92113251`.
+- Confirmed remote `feat/backend-deploy` was absent. An existing local branch was already at the exact latest skeleton commit; published it to `origin/feat/backend-deploy` without overwriting existing remote work.
+- Read the engineering instructions, spec, assessment acceptance checklist, task board, project status, decisions, architecture and existing handoffs.
+- Ran the local mount suite: 4 passed.
+- Added an opt-in live deployment test for `/health`, `/mcp` auth, no redirect, `tools/list`, and `ping`.
+- Verified `backend/.env` is ignored and untracked. Production host protection is not yet safe to deploy: the local `MCP_ALLOWED_HOSTS` setting remains `*`.
+
+## Partial and uncompleted
+
+- T-003 is `READY`, not complete. The machine has no Vercel CLI auth file, no backend `.vercel` project link, and no Vercel CLI. The configured `FRONTEND_ORIGIN` is not a Vercel production origin. No backend project domain is available.
+- GitHub has no deployment status for the skeleton commit.
+- No Vercel deployment, production environment setup, disabled-protection check, cold-start check, or Claude connector test was possible.
+- The live test skipped because `MCP_TEST_BASE_URL` is unset. Atlas, Google, or OAuth setup was not attempted; these belong to T-003/T-005/T-006 or later tasks.
+- Do not implement T-005 or T-006 while continuing T-004.
+
+## Files created or modified for T-004
+
+- Created `backend/tests/integration/test_mcp_mount_live.py`.
+- Updated this handoff with the T-004 checkpoint; the earlier T-002 handoff remains below.
+- No T-001 application files or env values were modified.
+
+## Tests and security checks
+
+From `backend/`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests/integration/test_mcp_mount.py tests/integration/test_mcp_mount_live.py
+```
+
+Result: **4 passed, 1 skipped**. The skipped test requires `MCP_TEST_BASE_URL` set to the deployed backend HTTPS origin. Coverage is not applicable to this deployment-only check.
+
+Security preflight: `backend/.env` is git-ignored and untracked; production must replace wildcard `MCP_ALLOWED_HOSTS` with the deployed backend domain before deploy. The temporary `/mcp` middleware is intentionally format-only scaffolding (`S-01`) for G1a and must not be mistaken for real key authentication; real key auth is T-005.
+
+## Branch and commits
+
+- Branch: `feat/backend-deploy`
+- Starting/latest skeleton commit: `4813e29bd764ed2b717cc170d5f21bcb92113251`
+- Remote branch created and pushed: `origin/feat/backend-deploy`, based on that exact commit.
+- T-004 checkpoint commit and push status: record after committing this handoff/test update.
+- Do not merge this branch.
+
+## Exact next steps
+
+1. Complete T-003: create/configure the backend Vercel project with root directory `backend`, authenticate the Vercel CLI on this machine, and record the non-secret production domain.
+2. Link from `backend/`, set production `MCP_ALLOWED_HOSTS` to the backend domain (never `*`), and ensure deployment protection does not intercept unauthenticated G1a checks.
+3. Deploy the latest `feat/backend-deploy` branch to the backend Vercel project.
+4. Set `MCP_TEST_BASE_URL=https://<backend-domain>` and run the command above; also verify from curl that `/health` is the app response and `POST /mcp` has no redirect.
+5. Record the live deployment URL, deployment ID, test output, and remaining G1a checks here. Stop before T-005/T-006.
+
+Usage meter: unavailable; no usage percentage is estimated.
+
 # Agent Handoff — Codex Account 1
 
 ## Overall status
