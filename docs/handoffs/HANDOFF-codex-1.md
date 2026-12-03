@@ -269,3 +269,218 @@ From `backend/`, `.\.venv\Scripts\python.exe -m pytest -q -rs` returned **93 pas
 2. Configure `APP_ENV=production` (or rely on Vercel's `VERCEL_ENV=production`) and the exact backend hostname in `MCP_ALLOWED_HOSTS`; production settings have not been inspected.
 3. Run real Atlas coverage for unique-index startup/failure, concurrent credential update/revocation, and BSON datetime behavior when `MONGODB_TEST_URI` is available.
 4. Owner reviews this uncommitted diff. Do not commit, push, merge, deploy, or start T-006 until directed.
+
+## T-006 Startup Checkpoint — 2026-12-03
+
+### Status
+
+`PLANNED` only. No T-006 application code or tests have been changed. Implementation stopped at the repository's usage safeguard checkpoint after context/output truncation; no usage percentage is available, so none is estimated.
+
+### Startup findings
+
+- Repository and branch match the assignment: `shared-calendar-assessment`, `feat/google-oauth`.
+- HEAD at checkpoint: `218fdc1df076292813cf841061709f7350cc429f` (`feat(auth): add database-backed MCP authentication`).
+- The only initial worktree item was the pre-existing untracked `backend/.gitignore`; it was not modified.
+- Startup instructions, assigned handoff, project status, decisions, task board, architecture, and T-005 implementation were inspected. The referenced `docs/ENGINEERING_SPEC_V3.md` path does not exist; relevant OAuth requirements were found in `docs/ARCHITECTURE.md` and `docs/AGENT_INSTRUCTIONS.md`.
+- Existing T-005 code explicitly leaves Google subject provenance to T-006 and validates `google_sub` field shape/equality. Preserve those checks and establish the invariant by storing/updating it only from a successfully verified Google ID token.
+- Current configuration does not yet expose OAuth settings as typed backend config. `.env.example` contains placeholders. The installed backend environment did not contain the `google` package, and `requirements.txt` did not list Google's verifier library; check approved dependency requirements before adding `google-auth`.
+- No `.env` values were read or printed. No tests were run for T-006.
+
+### Exact next steps
+
+1. Resume T-006 only after the usage/context checkpoint permits implementation.
+2. Recheck branch/status and inspect current code before editing; preserve untracked `backend/.gitignore`.
+3. Add the approved Google verification dependency/configuration and implement OAuth state + PKCE, callback verification, allow-list enforcement, calendar role check, encrypted token persistence/refresh, opaque hashed sessions, and required routes without changing T-005 boundaries.
+4. Add mocked tests for the assigned OAuth/session/refresh/CSRF cases; run backend suite, compileall, and diff checks as practical. Do not claim Google live or Atlas verification without actually running those integrations.
+5. Update this handoff with exact changed files, test results, unresolved configuration, and Git state. Do not edit central `docs/HANDOFF.md` or `docs/TASK_BOARD.md`; do not commit, push, or deploy.
+
+## T-006 Resume Checkpoint — 2026-12-03
+
+### Status
+
+`PLANNED`; implementation has not started. During the required resume inspection, combined documentation output was truncated by the tool. Per `docs/AGENT_INSTRUCTIONS.md` usage/context rule, this is the stop signal when no usage meter is available. I cannot see or estimate a usage percentage. No application code or tests were edited in this resume attempt.
+
+### Verified state at stop
+
+- Repository: `shared-calendar-assessment`.
+- Branch: `feat/google-oauth`.
+- HEAD: `218fdc1df076292813cf841061709f7350cc429f`.
+- Worktree: modified `docs/handoffs/HANDOFF-codex-1.md` (checkpoint notes from prior stop); pre-existing untracked `backend/.gitignore`. Neither was reset or overwritten. No T-006 source/test additions were present in the inspected backend file list.
+- The existing T-005 code remains in the HEAD commit. No tests were run during this resume attempt.
+
+### Exact next action
+
+Resume only when the usage/context safeguard permits. First finish reading the required documents in bounded outputs (especially `docs/AGENT_INSTRUCTIONS.md`, `docs/ARCHITECTURE.md`, and the T-006 task allocation/ownership in `docs/TASK_BOARD.md`), then inspect T-005/config and implement the assigned T-006 files without changing `backend/.gitignore` or central handoff/task board. Preserve the verified-subject invariant and run focused plus full backend tests. No commit, push, or deployment was performed.
+
+## T-006 Implementation Safeguard Handoff — 2026-12-03
+
+### Status
+
+`WRITTEN`, not yet locally tested. Implementation stopped when pytest diagnostic output was truncated. Under `docs/AGENT_INSTRUCTIONS.md`, truncation is the 75% usage/context signal when no usage meter is available. Meter unavailable; percentage not estimated. No commit, push, or deployment occurred.
+
+### Work written
+
+- Modified `backend/app/config.py`, `backend/app/main.py`, and `backend/requirements.txt` (added approved `google-auth` dependency).
+- Created `backend/app/security/oauth_google.py` (state + PKCE, official verifier, verified-identity proof wrapper, allow-list and subject binding, Fernet storage, calendar role, access-token refresh/invalid_grant); `backend/app/security/sessions.py` (opaque hashed 24-hour sessions); `backend/app/security/browser_origin.py`; `backend/app/routers/__init__.py`; `backend/app/routers/auth.py` (login/callback/logout/me).
+- Created `backend/tests/unit/test_oauth_google.py` and `backend/tests/integration/test_auth_routes.py`.
+- `google_sub` writes are only in `persist_verified_user`, which requires the proof-wrapped identity returned after the official Google verifier succeeds. This has not yet been fully runtime-tested.
+
+### Test progress
+
+- Initial focused collection found and fixed an incorrect `create_session` import.
+- Focused command `.\\.venv\\Scripts\\python.exe -m pytest -q tests\\unit\\test_oauth_google.py tests\\integration\\test_auth_routes.py` emitted ten dots then hung. A targeted faulthandler run located the stall in Python 3.12 Windows Proactor `_fallback_socketpair` (`socket.py:accept`) while `asyncio.run` started in `test_oauth_google.py:259`; interrupted. No focused pass is claimed.
+- `.\.venv\Scripts\python.exe -m compileall -q app tests` passed on the current implementation tree.
+- `git diff --check` passed (Git printed only LF-to-CRLF conversion warnings).
+- `google-auth` was absent from the venv at initial inspection and has not been installed. Its verifier is stubbed by unit tests so far. No live Google request or external Atlas/database connection was made; tests use mongomock/mocks.
+
+### Exact next steps
+
+1. Resume after the usage/context safeguard permits. Inspect current diffs and preserve all work.
+2. Install backend requirements in the existing venv, without reading or printing `.env`.
+3. Resolve the Windows-only asyncio test harness stall with a test-only adjustment; preserve authentication semantics.
+4. Run focused OAuth/session/route tests, fix concrete failures, then run the complete backend suite; record actual results.
+5. Re-run compileall and `git diff --check`, and verify existing MCP/health/T-005 tests.
+6. Confirm all production config values remain owner-supplied: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_REDIRECT_URI`, `FRONTEND_ORIGIN`, `FERNET_KEY`, `SHARED_CALENDAR_ID`, `ALLOWED_EMAILS`, and Mongo settings. Do not deploy or claim live OAuth/Atlas verification.
+7. Update this handoff with final files/results/limitations. No commit, push, or deploy without owner approval.
+
+### Git state at stop
+
+Branch `feat/google-oauth`; HEAD `218fdc1df076292813cf841061709f7350cc429f`. Worktree contains the T-006 changes above, the handoff edit, and the pre-existing untracked `backend/.gitignore` (untouched). Central `docs/HANDOFF.md` and `docs/TASK_BOARD.md` were not edited.
+
+## T-006 Resume Stop — 2026-12-03
+
+The owner authorized resuming T-006. Branch and HEAD were rechecked as `feat/google-oauth` / `218fdc1df076292813cf841061709f7350cc429f`. No code was changed in this resume attempt. Existing uncommitted T-006 files and the pre-existing untracked `backend/.gitignore` remain as recorded above.
+
+A bounded source-inspection tool response was nevertheless truncated. Per the mandatory usage/context safeguard in `docs/AGENT_INSTRUCTIONS.md`, stop here; no usage meter is available and no percentage is estimated.
+
+### Test stall diagnosis captured previously
+
+The focused run's last visible progress was ten passing dots, then a stall. A targeted `pytest -vv -s -o faulthandler_timeout=4 tests/unit/test_oauth_google.py::test_refresh_success_and_invalid_grant` identified the active test as `test_refresh_success_and_invalid_grant`, at `asyncio.run` on line 259. The stack was blocked in Windows Python 3.12 Proactor event-loop initialization: `socket.py:accept` -> `_fallback_socketpair` -> `_make_self_pipe`. This occurs before the test coroutine and MockTransport handler execute, so evidence points to the sandbox/event-loop test harness, not OAuth application code or async client lifecycle. The run was interrupted and is not a pass. Next agent should run tests with approved local execution outside the restricted sandbox, or use a supported test event-loop harness without weakening tests.
+
+No dependency installation, source edits, tests, commit, push, or deployment occurred in this resume attempt. Resume tasks remain: install `google-auth` from requirements in the existing venv; run focused groups and full suite under a working Windows event loop; fix concrete failures; verify `google_sub` negative paths; rerun compileall/diff check; update final test evidence. No live Google or Atlas checks have been made.
+
+# T-006 Completion — 2026-12-03
+
+## Status
+
+`LOCALLY TESTED`. This section supersedes the earlier T-006 `PLANNED` and `WRITTEN` checkpoints. No commit, push, merge, or deployment occurred.
+
+## Implemented files
+
+Modified:
+- `backend/app/config.py`
+- `backend/app/main.py`
+- `backend/requirements.txt`
+- `docs/handoffs/HANDOFF-codex-1.md`
+
+Created:
+- `backend/app/routers/__init__.py`
+- `backend/app/routers/auth.py`
+- `backend/app/security/browser_origin.py`
+- `backend/app/security/oauth_google.py`
+- `backend/app/security/sessions.py`
+- `backend/tests/unit/test_oauth_google.py`
+- `backend/tests/integration/test_auth_routes.py`
+
+No T-005 auth module was modified. `backend/.env.example` already contained safe placeholders for the required OAuth/session variables and was left unchanged. The pre-existing untracked `backend/.gitignore` was not modified. Central `docs/HANDOFF.md` and `docs/TASK_BOARD.md` were not modified.
+
+## Implemented behavior and identity evidence
+
+- Login uses configured redirect URI, `access_type=offline`, `prompt=consent`, a 256-bit opaque state whose SHA-256 digest is stored server-side, a 10-minute expiry, and S256 PKCE. Callback atomically consumes the state once and sends the stored verifier to Google's token endpoint.
+- `google-auth==2.63.2` verifies Google's signed ID token; code additionally checks issuer, configured audience (including authorized multi-audience `azp`), expiry, nonempty subject/email, and `email_verified is True`. No identity comes from query parameters, headers, or request Host.
+- `google_sub` is assigned only by `persist_verified_user`, which requires the proof-wrapped result produced after successful official verification. The unit tests reject forged signature errors, wrong issuer, wrong audience, expired claims, unverified/missing identity claims, and non-allow-listed email; they assert no user creation or mutation. Existing account subject mismatch is rejected. Callback tests assert a forged ID token produces 401 with no user/session created.
+- Shared calendar `calendarList` role is fetched with the verified access token. `owner`/`writer` are write-capable; `reader`, `freeBusyReader`, and unknown roles are not. The safe `/api/me` profile exposes the role and `can_write`; `require_calendar_write_access` is available to mutation handlers. T-006 adds no calendar mutation routes.
+- Refresh and access tokens are Fernet-encrypted at rest. Existing refresh tokens are preserved when Google omits a replacement; absent expiry metadata gets the seven-day Testing-mode fallback, while malformed explicit expiry is rejected. Access tokens refresh with under 60 seconds remaining. `invalid_grant` clears unusable tokens and sets `needs_reauth`; conditional updates preserve a concurrently refreshed token.
+- Session IDs use 32 cryptographically random bytes; Mongo stores only SHA-256 digests. Sessions expire absolutely after 24 hours and logout revokes them. Production cookies use `__Host-session`, HttpOnly, Secure, SameSite=Lax, Path=/, and no Domain.
+- `/api/auth/google/login`, `/api/auth/google/callback`, `POST /api/auth/logout`, and `GET /api/me` are mounted. `/api/me` returns safe identity/calendar data only. State-changing `/api/*` requests require exactly one Origin equal to configured `FRONTEND_ORIGIN`; there is no CORS middleware.
+- Browser sessions do not authenticate `/mcp`; MCP bearer headers do not authenticate browser routes. Existing MCP middleware ordering and T-005 behavior remain covered by the full suite.
+
+## Verification
+
+The earlier Windows hang was not caused by application code, an async client leak, or the test fixture. It occurred before the coroutine ran while Python 3.12's Proactor loop initialized `_fallback_socketpair` under the restricted command sandbox. The exact stalled test, `test_refresh_success_and_invalid_grant`, passed when run with local socket access. No pytest event-loop policy change or test skip was needed.
+
+From `backend/`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q --tb=short tests\unit\test_oauth_google.py
+```
+
+Result: **20 passed**.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q --tb=short tests\integration\test_auth_routes.py
+```
+
+Result: **7 passed**.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q -rs
+```
+
+Result: **124 passed, 2 skipped**. Skips: `tests/integration/test_locks_atlas.py` requires `MONGODB_TEST_URI`; `tests/integration/test_mcp_mount_live.py` requires `MCP_TEST_BASE_URL` and a locally issued `MCP_TEST_BEARER_TOKEN`.
+
+```powershell
+.\.venv\Scripts\python.exe -m compileall -q app tests
+.\.venv\Scripts\python.exe -m pip check
+```
+
+Both passed; pip reported no broken requirements. `google-auth` 2.63.2 was installed in the existing venv and pinned in `requirements.txt`.
+
+From repository root, `git diff --check` passed. Git emitted only existing LF-to-CRLF conversion warnings for modified text files.
+
+All Google HTTP responses in ordinary tests are mocked. No live Google OAuth call, Atlas connection, or production setting inspection was performed. No `.env` value was read or exposed.
+
+## Remaining configuration and limitations
+
+Owner must provide/configure names and values for `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_REDIRECT_URI`, `FRONTEND_ORIGIN`, `FERNET_KEY`, `SHARED_CALENDAR_ID`, `ALLOWED_EMAILS`, and Mongo settings (`MONGODB_URI`, `MONGODB_DB`). No production URLs or secrets were invented. Actual Google OAuth credentials, callback registration, and calendar sharing remain unverified. Atlas and deployed MCP tests remain skipped as described above. When calendar mutation routes are added in T-009, they must call `require_calendar_write_access` before writes.
+
+## Git state
+
+- Branch: `feat/google-oauth`
+- HEAD: `218fdc1df076292813cf841061709f7350cc429f`
+- T-006 source/tests and this handoff are uncommitted; no push/deploy.
+- Pre-existing untracked `backend/.gitignore` remains untouched.
+- No other branches were changed.
+
+## T-006 Final Pre-Commit Review — 2026-12-03
+
+### Review result
+
+Reviewed every modified and newly created T-006 application/test file, tracked diffs, and the identity/token paths. No actual credentials, environment values, debug prints, breakpoints, or unfinished TODO/FIXME markers were found. Test-only strings such as `client-secret`, `access-secret`, and `refresh-secret` are synthetic fixtures. No concrete T-005 regression or accidental non-T-006 change was found.
+
+One concrete issue was fixed during review: `SESSION_TTL_HOURS` was typed but not connected to cookie/session behavior. Settings now reject any value other than 24; the cookie max age and session creation use that setting. Added a regression test and an explicit production-cookie `Max-Age=86400` assertion.
+
+`google_sub` is only assigned in `persist_verified_user`, which requires the identity wrapper produced after `google-auth` verification. Invalid signature/verifier failure, wrong issuer/audience, expiry, unverified/missing claims, and allow-list rejection tests assert no user creation/update. The callback forged-token test asserts no user or session is persisted.
+
+### Final verification
+
+From `backend/`:
+
+- `.\.venv\Scripts\python.exe -m pytest -q --tb=short tests\unit\test_oauth_google.py tests\integration\test_auth_routes.py` — **28 passed**.
+- `.\.venv\Scripts\python.exe -m pytest -q -rs` — **125 passed, 2 skipped**. Atlas lock test skipped because `MONGODB_TEST_URI` is unset; live MCP test skipped because its URL and local test bearer token are unset.
+- `.\.venv\Scripts\python.exe -m compileall -q app tests` — passed.
+- `.\.venv\Scripts\python.exe -m pip check` — no broken requirements.
+- From repository root, `git diff --check` — passed; Git printed only LF-to-CRLF warnings.
+
+### Commit-ready file list (T-006 only)
+
+Modified:
+- `backend/app/config.py`
+- `backend/app/main.py`
+- `backend/requirements.txt`
+- `docs/handoffs/HANDOFF-codex-1.md`
+
+Created:
+- `backend/app/routers/__init__.py`
+- `backend/app/routers/auth.py`
+- `backend/app/security/browser_origin.py`
+- `backend/app/security/oauth_google.py`
+- `backend/app/security/sessions.py`
+- `backend/tests/integration/test_auth_routes.py`
+- `backend/tests/unit/test_oauth_google.py`
+
+`backend/.gitignore` remains a pre-existing untracked file, is untouched, and is not part of the commit-ready list. No files are staged. T-005 files including `backend/app/security/mcp_keys.py` and `backend/tests/unit/test_mcp_keys.py` are unchanged. Central `docs/HANDOFF.md` and `docs/TASK_BOARD.md` are unchanged.
+
+### Git state
+
+Branch `feat/google-oauth`; HEAD `218fdc1df076292813cf841061709f7350cc429f`. No commit, push, merge, or deployment occurred. Production OAuth configuration/live Google verification and Atlas verification remain outstanding; no `.env` values were read.

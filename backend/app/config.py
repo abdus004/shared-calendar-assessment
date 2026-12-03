@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,6 +27,22 @@ class Settings(BaseSettings):
     mongodb_db: str = "shared_calendar"
     mcp_key_pepper: SecretStr | None = None
     allowed_emails: str = ""
+    google_client_id: str = ""
+    google_client_secret: SecretStr | None = None
+    oauth_redirect_uri: str = ""
+    frontend_origin: str = ""
+    fernet_key: SecretStr | None = None
+    shared_calendar_id: str = ""
+    session_ttl_hours: int = 24
+    session_cookie_name: str = "session"
+
+    @field_validator("session_ttl_hours")
+    @classmethod
+    def enforce_session_ttl(cls, value: int) -> int:
+        """Keep the browser session lifetime fixed at the required 24 hours."""
+        if value != 24:
+            raise ValueError("SESSION_TTL_HOURS must be exactly 24")
+        return value
 
     @property
     def mcp_allowed_hosts_list(self) -> list[str]:

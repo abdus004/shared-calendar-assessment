@@ -8,6 +8,8 @@ from fastapi import FastAPI
 from app.config import Settings, get_settings
 from app.mcp_server.asgi import McpBearerAuthMiddleware, McpPathNormalizerMiddleware
 from app.mcp_server.server import create_mcp_server, mcp as default_mcp
+from app.routers.auth import create_auth_router
+from app.security.browser_origin import BrowserOriginMiddleware
 from app.security.mcp_keys import McpAuthServiceProtocol, MongoMcpAuthService
 
 
@@ -34,6 +36,7 @@ def create_app(
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    application.include_router(create_auth_router(cfg))
     application.mount("/mcp", mcp_http_app)
 
     # Added LIFO: path normalization runs before MCP authentication.
@@ -43,6 +46,7 @@ def create_app(
         max_request_body_bytes=cfg.mcp_max_request_body_bytes,
     )
     application.add_middleware(McpPathNormalizerMiddleware)
+    application.add_middleware(BrowserOriginMiddleware, frontend_origin=cfg.frontend_origin)
     return application
 
 
