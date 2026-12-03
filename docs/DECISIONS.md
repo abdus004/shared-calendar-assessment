@@ -36,4 +36,5 @@
 
 | ID | Date | Owner | Summary | Removal Gate / Status |
 | --- | --- | --- | --- | --- |
-| *(append new entries here)* | | | | |
+| S-01 | 2026-12-03 | Antigravity #1 | Temporary `/mcp` auth middleware (`TempMcpBearerAuthMiddleware` in `backend/app/mcp_server/asgi.py`) checking only `"Authorization: Bearer mcp_<non-empty>"` format and returning `401` otherwise (no DB lookup yet). | Temporary scaffolding for `T-001` / `G1a`; must be replaced at `G1` (`T-005`) with MongoDB `mcp_credentials` HMAC-SHA256 verification. |
+| D-12 | 2026-12-03 | Antigravity #1 | Pin `mcp==1.30.0` (`<2`) in `backend/requirements.txt` because `mcp>=2` removed `mcp.server.fastmcp.FastMCP`, whereas frozen stack `D-01` requires `FastMCP(stateless_http=True, json_response=True, streamable_http_path="/")`. | Active for `T-001` (`backend/requirements.txt` uses exact pins). |
