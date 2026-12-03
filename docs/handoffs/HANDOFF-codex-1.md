@@ -1,3 +1,29 @@
+# T-004 Live MCP Verification Addendum — 2026-12-03
+
+This addendum supersedes the earlier T-004 deployment status below where it says no Vercel project, deployment, or live URL test was available.
+
+## Current verification
+
+- Live backend URL: `https://shared-calendar-backend-ten.vercel.app`.
+- Current deployment: `dpl_8fUHs3vMmYFB1aJArFefo2tshAp5`, production alias `shared-calendar-backend-ten.vercel.app`; read-only Vercel metadata identifies `feat/backend-deploy` at `6dfd114db0b80e35c00ed6a24d6b23c86c027799`. Inspection reports the FastAPI framework, a Python 3.12 lambda output, and the `ten.vercel.app` alias on this deployment.
+- Ran the repository's existing live test from `backend/` with `MCP_TEST_BASE_URL` scoped to the pytest process only:
+
+  ```powershell
+  $env:MCP_TEST_BASE_URL = 'https://shared-calendar-backend-ten.vercel.app'
+  try { .\.venv\Scripts\python.exe -m pytest -q tests\integration\test_mcp_mount_live.py }
+  finally { Remove-Item Env:\MCP_TEST_BASE_URL -ErrorAction SilentlyContinue }
+  ```
+
+- Result after confirming the current deployment: **1 passed** (2.78s). This verified live `/health`, missing and invalid bearer responses (401), MCP `initialize`, `tools/list` including `ping`, and `tools/call` for `ping` returning `pong`. The test disables redirects; its successful MCP requests show that this hostname did not trigger a Vercel protection redirect and passed the server's host validation.
+- The test bearer literal `mcp_test_key_12345` is a public dummy-format string already present in repository tests. The deployed middleware only validates the `Bearer mcp_<non-empty, whitespace-free suffix>` format. It does **not** compare the token against a configured secret or user credential. Thus the test did not create/use a real credential, but this middleware is not production authentication: anyone can submit any string matching that format. Do not represent G1a format checking as secure authentication. Real key validation remains outside this verification and must be handled by its assigned task; do not start T-005/T-006 here.
+- No application code, Vercel settings, deployment, central `docs/HANDOFF.md`, or task board was changed. The pre-existing untracked `backend/.gitignore` was preserved.
+
+## Next handoff action
+
+Carry this live verification result into the final T-004 report. Do not claim production bearer authentication is complete. Do not merge branches or begin T-005/T-006.
+
+---
+
 # T-004 Takeover Handoff — 2026-12-03
 
 ## Overall status
