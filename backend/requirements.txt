@@ -5,3 +5,8 @@ pydantic-settings==2.16.4
 mcp==1.30.0
 httpx==0.29.0
 pytest==9.2.0
+
+pymongo[srv]==4.20.2
+cryptography
+tzdata
+mongomock==4.3.0
