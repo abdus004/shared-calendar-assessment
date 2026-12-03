@@ -44,7 +44,8 @@ Security preflight: `backend/.env` is git-ignored and untracked; production must
 - Branch: `feat/backend-deploy`
 - Starting/latest skeleton commit: `4813e29bd764ed2b717cc170d5f21bcb92113251`
 - Remote branch created and pushed: `origin/feat/backend-deploy`, based on that exact commit.
-- T-004 checkpoint commit and push status: record after committing this handoff/test update.
+- T-004 live-test checkpoint commit: `b33c9ed` (`test(deploy): add live MCP mount verification`).
+- Push status: the T-004 checkpoint and final handoff are pushed to `origin/feat/backend-deploy`; the task report records the final HEAD.
 - Do not merge this branch.
 
 ## Exact next steps
