@@ -9,7 +9,7 @@
 - Branch: `feat/engine-core`
 - Starting commit: `298148144c2fd01a12efa4117a85c22c43094ffc`
 - Implementation commit: `f61042b` (`feat(engine): add conflict slots and calendar locks`).
-- Push: verified to `origin/feat/engine-core`; this handoff correction is being committed and pushed separately. The final task report gives the resulting branch HEAD.
+- Push: implementation and handoff commits are pushed to `origin/feat/engine-core`. The final task report gives the latest branch HEAD.
 
 ## Tasks completed
 
@@ -67,7 +67,7 @@ T-002 uses the existing frozen stack. Test environment variables: `MONGODB_TEST_
 ## Exact next steps
 
 1. Verify this worktree contains only the T-002 paths staged for this task; do not include T-001 changes.
-2. Commit the T-002 files on `feat/engine-core` and push that branch; record the resulting hash and push status in the task report.
+2. Preserve the unrelated T-001 changes visible in the shared worktree.
 3. Once an Atlas test URI is available, run `python -m pytest -q tests/integration/test_locks_atlas.py` from `backend/`.
 4. Hand T-002's module interfaces to T-009 for backend wiring. Do not start T-004 or another task.
 
