@@ -1,0 +1,1 @@
+# Placeholder — pinned dependencies will be added in T-001.
