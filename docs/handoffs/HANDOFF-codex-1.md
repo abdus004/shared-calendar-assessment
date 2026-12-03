@@ -8,8 +8,8 @@
 
 - Branch: `feat/engine-core`
 - Starting commit: `298148144c2fd01a12efa4117a85c22c43094ffc`
-- Implementation commit: recorded in the final task report and available as `git rev-parse HEAD` after handoff commit.
-- Push: pending at time this file was written; update after push verification.
+- Implementation commit: `f61042b` (`feat(engine): add conflict slots and calendar locks`).
+- Push: verified to `origin/feat/engine-core`; this handoff correction is being committed and pushed separately. The final task report gives the resulting branch HEAD.
 
 ## Tasks completed
 
