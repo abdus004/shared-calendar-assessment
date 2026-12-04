@@ -97,7 +97,10 @@ class SharedCalendarFakeGateway:
         self._raise("delete")
         with self._mutex:
             self.calls.append(("delete", user_id, event_id))
+            before = len(self.events)
             self.events = [event for event in self.events if event["id"] != event_id]
+            if len(self.events) == before:
+                raise CalendarEventNotFoundError("calendar_event_not_found")
 
 
 def setup_workflow() -> tuple[TestClient, TestClient, Any, SharedCalendarFakeGateway, Settings, dict[str, str]]:
@@ -171,6 +174,7 @@ def test_alice_and_bob_share_events_but_keep_authenticated_identities_separate()
     removed = bob.delete(f"/api/events/{event_id}")
     assert removed.status_code == 204
     assert alice.get(f"/api/events/{event_id}").status_code == 404
+    assert bob.delete(f"/api/events/{event_id}").status_code == 404
 
 
 def test_unauthorized_identity_headers_and_mcp_bearers_cannot_access_browser_api() -> None:
@@ -336,6 +340,112 @@ def test_overlapping_request_conflicts_back_to_back_succeeds_and_cancelled_free_
         json=create_payload("2026-01-05T12:00:00+05:30", "2026-01-05T13:00:00+05:30"),
     )
     assert allowed.status_code == 201
+
+
+def test_at02_conflict_contract_records_owner_range_alternatives_and_no_write() -> None:
+    alice, bob, database, gateway, _, _ = setup_workflow()
+    held = alice.post(
+        "/api/events",
+        json=create_payload("2026-01-05T14:30:00+05:30", "2026-01-05T15:30:00+05:30", "Alice holds slot"),
+    )
+    assert held.status_code == 201
+    writes_before = sum(call[0] == "create" for call in gateway.calls)
+
+    attempted = bob.post(
+        "/api/events",
+        json=create_payload("2026-01-05T14:00:00+05:30", "2026-01-05T15:00:00+05:30", "Bob request"),
+    )
+    assert attempted.status_code == 409
+    payload = attempted.json()
+    assert payload["error"] == "conflict"
+    assert payload["conflicts"][0]["owner_email"] == "alice@example.test"
+    assert payload["conflicts"][0]["title"] == "Alice holds slot"
+    assert payload["conflicts"][0]["start"] == "2026-01-05T14:30:00+05:30"
+    assert payload["conflicts"][0]["end"] == "2026-01-05T15:30:00+05:30"
+    assert len(payload["alternatives"]) >= 2
+    for alternative in payload["alternatives"]:
+        start = datetime.fromisoformat(alternative["start"])
+        end = datetime.fromisoformat(alternative["end"])
+        assert end - start == timedelta(hours=1)
+        assert start.astimezone(CALENDAR_TZ).time() >= datetime.strptime("09:00", "%H:%M").time()
+        assert end.astimezone(CALENDAR_TZ).time() <= datetime.strptime("18:00", "%H:%M").time()
+        assert not (
+            start < datetime.fromisoformat("2026-01-05T15:30:00+05:30")
+            and datetime.fromisoformat("2026-01-05T14:30:00+05:30") < end
+        )
+    assert sum(call[0] == "create" for call in gateway.calls) == writes_before
+    assert database.conflict_logs.count_documents({}) == 1
+
+
+def test_utc_and_ist_instants_share_strict_back_to_back_boundaries() -> None:
+    alice, bob, _, _, _, _ = setup_workflow()
+    created = alice.post(
+        "/api/events",
+        json=create_payload("2026-01-05T08:30:00Z", "2026-01-05T09:30:00Z", "UTC event"),
+    )
+    assert created.status_code == 201
+
+    overlap = bob.post(
+        "/api/events",
+        json=create_payload("2026-01-05T14:15:00+05:30", "2026-01-05T14:45:00+05:30", "IST overlap"),
+    )
+    assert overlap.status_code == 409
+    adjacent = bob.post(
+        "/api/events",
+        json=create_payload("2026-01-05T15:00:00+05:30", "2026-01-05T15:30:00+05:30", "IST adjacent"),
+    )
+    assert adjacent.status_code == 201
+
+
+def test_update_into_another_users_event_conflicts_without_mutating_original() -> None:
+    alice, bob, _, gateway, _, _ = setup_workflow()
+    alice_event = alice.post(
+        "/api/events",
+        json=create_payload("2026-01-05T09:00:00+05:30", "2026-01-05T10:00:00+05:30", "Alice event"),
+    )
+    bob_event = bob.post(
+        "/api/events",
+        json=create_payload("2026-01-05T10:00:00+05:30", "2026-01-05T11:00:00+05:30", "Bob event"),
+    )
+    assert alice_event.status_code == bob_event.status_code == 201
+    event_id = bob_event.json()["id"]
+    updates_before = sum(call[0] == "update" for call in gateway.calls)
+
+    rejected = bob.patch(
+        f"/api/events/{event_id}",
+        json={"start": "2026-01-05T09:15:00+05:30", "end": "2026-01-05T10:15:00+05:30"},
+    )
+    assert rejected.status_code == 409
+    assert rejected.json()["conflicts"][0]["event_id"] == alice_event.json()["id"]
+    current = bob.get(f"/api/events/{event_id}")
+    assert current.status_code == 200
+    assert current.json()["title"] == "Bob event"
+    assert current.json()["start"] == "2026-01-05T10:00:00+05:30"
+    assert sum(call[0] == "update" for call in gateway.calls) == updates_before
+
+
+def test_multi_day_all_day_event_blocks_only_its_exclusive_date_range() -> None:
+    alice, _, _, gateway, _, _ = setup_workflow()
+    gateway.events.append(
+        {
+            "id": "multi-day",
+            "summary": "Multi-day",
+            "start": {"date": "2026-01-05"},
+            "end": {"date": "2026-01-07"},
+            "status": "confirmed",
+        }
+    )
+    inside = alice.post(
+        "/api/events",
+        json=create_payload("2026-01-06T11:00:00+05:30", "2026-01-06T12:00:00+05:30"),
+    )
+    after_exclusive_end = alice.post(
+        "/api/events",
+        json=create_payload("2026-01-07T11:00:00+05:30", "2026-01-07T12:00:00+05:30"),
+    )
+    assert inside.status_code == 409
+    assert inside.json()["conflicts"][0]["all_day"] is True
+    assert after_exclusive_end.status_code == 201
 
 
 def test_all_day_events_block_and_existing_event_is_excluded_from_update_conflicts() -> None:
