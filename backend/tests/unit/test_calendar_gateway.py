@@ -46,14 +46,31 @@ class FakeEvents:
         self.pages = list(pages or [])
         self.errors = list(errors or [])
         self.calls: list[dict[str, Any]] = []
+        self.operations: list[tuple[str, dict[str, Any]]] = []
 
-    def list(self, **kwargs: Any) -> FakeRequest:
-        self.calls.append(kwargs)
+    def _request(self, operation: str, kwargs: dict[str, Any]) -> FakeRequest:
+        self.operations.append((operation, kwargs))
         error = self.errors.pop(0) if self.errors else None
         if error is not None:
             return FakeRequest(error=error)
         page = self.pages.pop(0) if self.pages else {"items": []}
         return FakeRequest(page)
+
+    def list(self, **kwargs: Any) -> FakeRequest:
+        self.calls.append(kwargs)
+        return self._request("list", kwargs)
+
+    def get(self, **kwargs: Any) -> FakeRequest:
+        return self._request("get", kwargs)
+
+    def insert(self, **kwargs: Any) -> FakeRequest:
+        return self._request("insert", kwargs)
+
+    def patch(self, **kwargs: Any) -> FakeRequest:
+        return self._request("patch", kwargs)
+
+    def delete(self, **kwargs: Any) -> FakeRequest:
+        return self._request("delete", kwargs)
 
 
 class FakeService:
@@ -322,3 +339,59 @@ def test_repeated_page_token_is_rejected(monkeypatch: pytest.MonkeyPatch) -> Non
     )
     with pytest.raises(CalendarProviderResponseError, match="invalid_google_calendar_pagination"):
         run(gateway.list_events(USER_ID, START, END))
+
+
+def test_gateway_supports_create_get_patch_and_delete(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_token_stub(monkeypatch)
+    events = FakeEvents(
+        pages=[
+            {"id": "created1", "summary": "Created"},
+            {"id": "event1", "summary": "Existing"},
+            {"id": "event1", "summary": "Changed"},
+            None,
+        ]
+    )
+    gateway = GoogleCalendarGateway(
+        mongomock.MongoClient().db.users,
+        settings(),
+        service_factory=lambda _: FakeService(events),
+        now_fn=lambda: NOW,
+    )
+    body = {"summary": "Created", "start": {"dateTime": START.isoformat()}, "end": {"dateTime": END.isoformat()}}
+
+    created = run(gateway.create_event(USER_ID, body))
+    fetched = run(gateway.get_event(USER_ID, "event1"))
+    updated = run(gateway.update_event(USER_ID, "event1", {"summary": "Changed"}))
+    assert run(gateway.delete_event(USER_ID, "event1")) is None
+
+    assert created["id"] == "created1"
+    assert fetched["summary"] == "Existing"
+    assert updated["summary"] == "Changed"
+    assert [operation for operation, _ in events.operations] == ["insert", "get", "patch", "delete"]
+    for _, kwargs in events.operations:
+        assert kwargs["calendarId"] == "shared@example.test"
+    assert events.operations[0][1]["body"] == body
+    assert events.operations[0][1]["sendUpdates"] == "none"
+    assert events.operations[2][1]["eventId"] == "event1"
+    assert events.operations[2][1]["sendUpdates"] == "none"
+
+
+def test_gateway_rejects_invalid_event_ids_before_token_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    token_calls = install_token_stub(monkeypatch)
+    gateway = GoogleCalendarGateway(mongomock.MongoClient().db.users, settings(), now_fn=lambda: NOW)
+    with pytest.raises(ValueError, match="invalid_event_id"):
+        run(gateway.get_event(USER_ID, "../event"))
+    assert token_calls == []
+
+
+def test_event_not_found_is_distinct_from_calendar_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_token_stub(monkeypatch)
+    events = FakeEvents(errors=[HttpError(Response({"status": 404}), b"not found")])
+    gateway = GoogleCalendarGateway(
+        mongomock.MongoClient().db.users,
+        settings(),
+        service_factory=lambda _: FakeService(events),
+        now_fn=lambda: NOW,
+    )
+    with pytest.raises(gateway_module.CalendarEventNotFoundError, match="calendar_event_not_found"):
+        run(gateway.get_event(USER_ID, "event1"))

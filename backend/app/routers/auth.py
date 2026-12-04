@@ -26,7 +26,8 @@ from app.security.oauth_google import (
     persist_verified_user,
     verify_google_id_token,
 )
-from app.security.sessions import create_session, find_active_session, revoke_session
+from app.security.browser_auth import resolve_browser_user, session_cookie_name
+from app.security.sessions import create_session, revoke_session
 
 
 def create_auth_router(
@@ -48,7 +49,7 @@ def create_auth_router(
         return settings.app_env == "production" or settings.vercel_env == "production"
 
     def cookie_name() -> str:
-        return "__Host-session" if production() else settings.session_cookie_name
+        return session_cookie_name(settings)
 
     def set_session_cookie(response: Response, session_id: str) -> None:
         response.set_cookie(
@@ -152,18 +153,8 @@ def create_auth_router(
     async def me(request: Request) -> dict[str, Any]:
         db = database()
         session_id = request.cookies.get(cookie_name())
-        session = find_active_session(db["sessions"], session_id or "", now=now_fn())
-        if session is None:
-            raise HTTPException(status_code=401, detail="authentication_required")
-        user = db["users"].find_one({"_id": session.get("user_id")})
-        if (
-            user is None
-            or type(user.get("disabled")) is not bool
-            or user["disabled"] is not False
-            or not isinstance(user.get("google_sub"), str)
-            or not user["google_sub"].strip()
-            or normalize_email(str(user.get("email", ""))) not in settings.allowed_emails_list
-        ):
+        user = resolve_browser_user(db, session_id or "", settings, now=now_fn())
+        if user is None:
             raise HTTPException(status_code=401, detail="authentication_required")
         try:
             _, user = await get_valid_access_token(db["users"], user["_id"], settings, now=now_fn())

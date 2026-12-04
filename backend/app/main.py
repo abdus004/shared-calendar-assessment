@@ -9,6 +9,7 @@ from app.config import Settings, get_settings
 from app.mcp_server.asgi import McpBearerAuthMiddleware, McpPathNormalizerMiddleware
 from app.mcp_server.server import create_mcp_server, mcp as default_mcp
 from app.routers.auth import create_auth_router
+from app.routers.events import create_events_router
 from app.security.browser_origin import BrowserOriginMiddleware
 from app.security.mcp_keys import McpAuthServiceProtocol, MongoMcpAuthService
 
@@ -37,6 +38,7 @@ def create_app(
         return {"status": "ok"}
 
     application.include_router(create_auth_router(cfg))
+    application.include_router(create_events_router(cfg))
     application.mount("/mcp", mcp_http_app)
 
     # Added LIFO: path normalization runs before MCP authentication.
