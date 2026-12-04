@@ -526,3 +526,10 @@ The mandated base `main` commit does not contain T-009's `backend/app/routers/ev
 ### Git
 
 Branch: `feat/t012-calendar-frontend`; base: `703be7a43c43bea27998f198cdd43a07f071857b`. Local T-012 implementation commit will be recorded in the completion handoff; no push, merge, or deployment. The original T-011 worktree and its untracked/protected files remain untouched.
+
+### T-012 commit record
+
+- Implementation commit: `3572c84ddd22cf32d611cffeaa8415a42587a28a` (`feat(frontend): implement shared calendar workspace`), parent/base `703be7a43c43bea27998f198cdd43a07f071857b` on `main`.
+- Changed files: `docs/TASK_BOARD.md`, `frontend/.env.example`, `frontend/README.md`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/src/App.tsx`, `frontend/src/App.test.tsx`, `frontend/src/index.css`, `frontend/src/components/SessionWorkspace.tsx`, `frontend/src/components/SignInView.tsx`, `frontend/src/components/CalendarWorkspace.tsx`, `frontend/src/components/CalendarWorkspace.test.tsx`, `frontend/src/components/EventDialog.tsx`, `frontend/src/hooks/useSession.ts`, `frontend/src/hooks/useCalendarEvents.ts`, `frontend/src/hooks/useCalendarEvents.test.tsx`, `frontend/src/lib/api.ts`, `frontend/src/lib/api.test.ts`, `frontend/src/lib/types.ts`, `frontend/src/vite-env.d.ts`, and this handoff.
+- Final verification before implementation commit: `npm test -- --reporter=dot` — 19 passed; `npm run typecheck` — exit 0; `npm run build` — exit 0; `git diff --cached --check` — exit 0. Build emitted separate application and calendar chunks with no size warning.
+- No backend routes were added; end-to-end event integration remains blocked on T-009 event routes absent from this mandated main base. G2 remains incomplete. No push, merge, or deployment.
