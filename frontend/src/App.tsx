@@ -6,7 +6,7 @@ import { SignInView } from "./components/SignInView";
 import { useSession } from "./hooks/useSession";
 
 export default function App() {
-  const { session, refresh, signOut, checking } = useSession();
+  const { session, refresh, signOut, checking, requireReauth } = useSession();
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
 
@@ -23,7 +23,7 @@ export default function App() {
   }
 
   if (session.status === "loading") return <LoadingView />;
-  if (session.status === "signed-out") return <SignInView />;
+  if (session.status === "signed-out") return <SignInView reauthRequired={session.reauthRequired ?? false} />;
   if (session.status === "error") return <ErrorView message={session.message} onRetry={() => void refresh()} checking={checking} />;
-  return <SessionWorkspace profile={session.profile} onLogout={() => void handleLogout()} loggingOut={loggingOut} logoutError={logoutError} />;
+  return <SessionWorkspace profile={session.profile} onLogout={() => void handleLogout()} loggingOut={loggingOut} logoutError={logoutError} onUnauthorized={requireReauth} />;
 }

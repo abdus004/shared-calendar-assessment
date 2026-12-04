@@ -484,3 +484,45 @@ Created:
 ### Git state
 
 Branch `feat/google-oauth`; HEAD `218fdc1df076292813cf841061709f7350cc429f`. No commit, push, merge, or deployment occurred. Production OAuth configuration/live Google verification and Atlas verification remain outstanding; no `.env` values were read.
+
+## T-012 implementation checkpoint (2026-12-04)
+
+- Working branch: `feat/t012-calendar-frontend`, created from verified local `main` SHA `703be7a43c43bea27998f198cdd43a07f071857b` in worktree `C:\Users\Dell\AppData\Local\Temp\shared-calendar-t012`. No commit yet.
+- Original T-011 worktree remains at `feat/t011-locking-all-day-remediation` / `5b6a342411afc66b9a1379b41f4e0a3cb77ac8f7`; its modified handoff and untracked files were preserved. Protected untracked files were not touched. An existing untracked `diagnose_loopback.py` was also preserved.
+- Inspected original T-012 phase text in root `ENGINEERING_SPEC_V3.md`, task board row, AT-11, architecture API contract, T-007 handoff, existing frontend components, and actual T-011 backend routes/request models. Main lacks `backend/app/routers/events.py` and event service, while T-011 has `/api/events`, `/api/slots/suggest`, create/patch/delete contracts. No backend files are being changed; the missing T-009 backend in main must remain an explicit integration limitation.
+- Implemented so far in the T-012 worktree: FullCalendar month/week/day view with Luxon `Asia/Kolkata`, responsive owner-colored event rendering, typed API client for the existing T-011 event routes, create/edit/delete modal, input validation, backend conflict and alternative selection, event polling/refresh, 401 reauthentication, expiry notice, tests and FullCalendar/Luxon dependencies. Files currently touched include `frontend/package.json`, `frontend/package-lock.json`, `frontend/src/App.tsx`, `frontend/src/App.test.tsx`, `frontend/src/index.css`, `frontend/src/components/SessionWorkspace.tsx`, `frontend/src/components/SignInView.tsx`, new `CalendarWorkspace.tsx` and test, new `EventDialog.tsx`, new `useCalendarEvents.ts` and test, new `api.test.ts`, new `vite-env.d.ts`, and this handoff.
+- Verification so far: dependency install succeeded (FullCalendar 6.1.22, Luxon 3.7.2, @types/luxon); `npm run typecheck` passed once after initial import fixes. First `npm test -- --reporter=dot` exited 1: 15 passed, 3 failed across 4 files. Two App assertions expect the email in the authenticated UI, which currently displays the name only. One polling hook test timed out; inspect callback stability/test scheduling and fix. No backend tests run.
+- The T-012 test output was truncated; per project context rule this is the 75% checkpoint. Progress saved; do not claim T-012 complete. Continue with focused fixes and tests in small output batches, then rerun frontend tests/typecheck/build, update documentation/task board without marking G2 complete, review `git diff --check`, and commit locally only if checks pass.
+
+## T-012 final implementation checkpoint
+
+### Status
+
+`LOCALLY TESTED` for the frontend implementation. The calendar UI, typed client, mutation flows, conflict alternatives, polling, session-expiry handling, tests, and frontend documentation are implemented on `feat/t012-calendar-frontend`, based on `main` at `703be7a43c43bea27998f198cdd43a07f071857b`.
+
+### Implemented
+
+- FullCalendar month/week/day with `Asia/Kolkata`, 30-minute slots and 09:00–18:00 timed grid; accessible navigation, IST labels, responsive event styling, all-day rendering, and owner distinction from `is_mine`/`created_by`.
+- Typed same-origin API client for `/api/me`, `/api/events`, `POST/PATCH/DELETE /api/events`, and existing login/logout paths. Uses cookie credentials; no token storage.
+- Create/edit/delete dialog with title/time validation, duplicate-submit protection, delete confirmation, all-day edit prohibition, typed errors, and backend-owned conflict/alternative display and selection.
+- Polling defaults to five seconds, supports `VITE_CALENDAR_POLL_INTERVAL_MS` from 3000–60000 ms, skips overlapping requests, refreshes after mutations, clears its interval on unmount, and retains loaded events on network errors.
+- HTTP 401/`reauth_required` sends the user to the existing Google login path with an explanatory sign-in-again state; profile refresh-expiry warning is shown when available.
+- Frontend setup/configuration and current backend integration limitation documented in `frontend/README.md`; task-board T-012 assignment points to this branch and remains `ASSIGNED`. G2 is not marked complete.
+
+### Verification
+
+- `npm install --no-audit --no-fund @fullcalendar/react@^6 @fullcalendar/daygrid@^6 @fullcalendar/timegrid@^6 @fullcalendar/interaction@^6 @fullcalendar/luxon3@^6 luxon@^3` — exit 0; 263 packages added.
+- `npm install --save-dev --no-audit --no-fund @types/luxon` — exit 0; 1 package added.
+- `npm test -- --reporter=dot` — exit 0; 4 test files, 19 passed.
+- `npm run typecheck` — exit 0.
+- `npm run build` — exit 0; bundle split into app and calendar chunks. No bundle-size warning after splitting.
+- `git diff --check` — exit 0.
+- No backend files changed, so backend tests were not run. No live Google, Atlas, or deployed tests were run.
+
+### Remaining limitation
+
+The mandated base `main` commit does not contain T-009's `backend/app/routers/events.py` or `backend/app/services/events.py`. The UI contract was checked against those actual files on the T-011 branch and follows their `/api/events`/`/api/slots/suggest` schemas, but the event routes cannot be exercised with the backend present on this branch. No backend endpoints were invented or added. Integrate T-009 before claiming end-to-end calendar API completion. G2 live acceptance remains outstanding.
+
+### Git
+
+Branch: `feat/t012-calendar-frontend`; base: `703be7a43c43bea27998f198cdd43a07f071857b`. Local T-012 implementation commit will be recorded in the completion handoff; no push, merge, or deployment. The original T-011 worktree and its untracked/protected files remain untouched.

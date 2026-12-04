@@ -20,7 +20,7 @@
 | T-009 | Antigravity #1 | `events_service`, `calendar_gateway`, routers, lock wiring, all-day, metadata, `/slots/suggest` | G1, T-002 | G2 | `feat/backend-events` | `PLANNED` |
 | T-010 | Codex #1 | Integration tests with fake gateway, `smoke_test.py`, `race_test.py` | T-009 | G2 | `feat/engine-integration` | `PLANNED` |
 | T-011 | ChatGPT | Independent review of locking and all-day logic | T-009 | G2 | N/A (review) | `PLANNED` |
-| T-012 | Antigravity #2 | Calendar UI, modal, conflict banner, polling, reauth | G2 | G3 | `feat/frontend-calendar` | `PLANNED` |
+| T-012 | Codex #1 | Calendar UI, modal, conflict banner, polling, reauth | G2 | G3 | `feat/t012-calendar-frontend` | `ASSIGNED` |
 | T-013 | Codex #2 | MCP tools, instructions, `SKILL.md`, connector docs | G2 | G4 | `feat/mcp-tools-skill` | `PLANNED` |
 | T-014 | Antigravity #3 | Security pass, `check_secrets.sh`, `check_no_chatbot.sh` | G3, G4 | G5 | `feat/security-checks` | `PLANNED` |
 | T-015 | Owner | Run AT-01 to AT-13 including voice, record results | T-014 | G5 | N/A (live test) | `PLANNED` |
