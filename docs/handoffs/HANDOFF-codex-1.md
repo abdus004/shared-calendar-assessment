@@ -523,3 +523,45 @@ Branch `feat/google-oauth`; HEAD `218fdc1df076292813cf841061709f7350cc429f`. No 
 - Branch: `feat/calendar-api-foundation`; no push, merge, or deployment.
 - The pre-existing untracked `backend/.gitignore` and `docs/reviews/T-008-authentication-security-review.md` remain untouched and unstaged.
 - Exact next phase: **T-009B**, calendar CRUD integration. Do not add CRUD routes or conflict/slot integration in T-009A.
+
+---
+
+## T-009B and T-009C Addendum — 2026-12-04
+
+### Status
+
+Both phases are `IMPLEMENTED` and `LOCALLY TESTED` on `feat/calendar-crud-conflict-integration`. Neither phase was pushed, merged, or deployed.
+
+### T-009B — CRUD integration
+
+- Added session-only `/api/events` list/create and `/api/events/{event_id}` get/patch/delete endpoints.
+- Extracted shared browser-session resolution so `/api/me` and event routes use the same active-session, allow-list, Google-subject, and strict `disabled is False` checks. MCP bearer tokens and caller identity headers do not authenticate these routes.
+- Added timed-event request validation, timezone conversion, event-ID validation, all-day PATCH rejection, writer/owner authorization, sanitized Google errors, and safe event projections.
+- Added Google Calendar v3 insert/get/patch/delete methods using the configured shared calendar and the existing token resolver/refresh mechanism.
+- T-009B implementation commit: `a5535f9 feat(calendar): add session-protected event CRUD`.
+
+### T-009C — conflicts and locking
+
+- Mutations acquire `calendar:<SHARED_CALENDAR_ID>` using the existing Mongo-compatible lease implementation, retry contention for up to five seconds, extend/fence the lease before the Google write, and owner-release in `finally`.
+- Create and time-changing updates fetch the relevant window through the T-009A gateway, normalize via `busy_from_events` in configured calendar timezone, enforce strict half-open overlap, and exclude the edited event.
+- Cancelled and `transparency=transparent` events do not block; all-day events block their exclusive Google date range.
+- Conflicts return the 409 contract with event owner details and no Google write. Slot alternatives are left for T-009D (`alternatives=[]`, `insufficient_slots=true`). Google failures propagate as errors; event metadata is recorded only after provider success.
+- T-009C implementation commit: `2d908ae feat(calendar): enforce conflicts and mutation locks`.
+
+### Verification
+
+- T-009B focused command: `backend\.venv\Scripts\python.exe -m pytest -q -rs --tb=short tests\unit\test_calendar_gateway.py tests\unit\test_events_service.py tests\integration\test_events_routes.py` — **36 passed** at the T-009B commit.
+- T-009B auth regression: `backend\.venv\Scripts\python.exe -m pytest -q -rs --tb=short tests\integration\test_auth_routes.py` — **7 passed**.
+- T-009C conflict/lock command: `backend\.venv\Scripts\python.exe -m pytest -q -rs --tb=short tests\unit\test_events_service.py tests\integration\test_events_routes.py tests\unit\test_conflicts.py tests\unit\test_locks.py` — **44 passed**.
+- T-009C gateway/auth/slots command: `backend\.venv\Scripts\python.exe -m pytest -q -rs --tb=short tests\unit\test_calendar_gateway.py tests\integration\test_auth_routes.py tests\unit\test_slots.py` — **37 passed**.
+- Full backend command: `backend\.venv\Scripts\python.exe -m pytest -q -rs --tb=short` — **184 passed, 2 skipped**. Skips: Atlas lock test (`MONGODB_TEST_URI` unset) and live MCP test (live URL/token unset).
+- `backend\.venv\Scripts\python.exe -m compileall -q app tests` — passed.
+- `backend\.venv\Scripts\python.exe -m pip check` — no broken requirements.
+- `git diff --check` and staged diff checks — passed. The Windows asyncio tests were run outside the restricted sandbox because its loopback socketpair restriction blocks event-loop startup; no Google/Atlas requests were made.
+
+### Limitations and next step
+
+- No real Google Calendar or MongoDB Atlas test was run. Production credentials and calendar sharing remain unverified.
+- T-009D remains: slot suggestion route/API integration and alternatives in conflict responses.
+- Branch: `feat/calendar-crud-conflict-integration`. Implementation HEAD at handoff preparation: `2d908ae` (a documentation commit follows this handoff update).
+- `backend/.gitignore` and `docs/reviews/T-008-authentication-security-review.md` remain untracked, untouched, and unstaged.
