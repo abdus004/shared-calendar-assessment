@@ -1,1 +1,13 @@
-# Placeholder — pinned dependencies will be added in T-001.
+fastapi==0.165.0
+uvicorn==0.55.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+mcp==1.30.0
+httpx==0.29.0
+pytest==9.2.0
+
+pymongo[srv]==4.20.2
+cryptography
+google-auth==2.63.2
+tzdata
+mongomock==4.3.0

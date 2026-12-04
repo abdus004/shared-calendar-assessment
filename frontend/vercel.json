@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "https://shared-calendar-backend-ten.vercel.app/api/$1"
+    }
+  ]
+}

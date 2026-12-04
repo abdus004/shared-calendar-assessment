@@ -36,4 +36,7 @@
 
 | ID | Date | Owner | Summary | Removal Gate / Status |
 | --- | --- | --- | --- | --- |
-| *(append new entries here)* | | | | |
+| S-01 | 2026-12-03 | Antigravity #1 | Temporary `/mcp` auth middleware (`TempMcpBearerAuthMiddleware` in `backend/app/mcp_server/asgi.py`) checking only `"Authorization: Bearer mcp_<non-empty>"` format and returning `401` otherwise (no DB lookup yet). | Temporary scaffolding for `T-001` / `G1a`; must be replaced at `G1` (`T-005`) with MongoDB `mcp_credentials` HMAC-SHA256 verification. |
+| D-12 | 2026-12-03 | Antigravity #1 | Pin `mcp==1.30.0` (`<2`) in `backend/requirements.txt` because `mcp>=2` removed `mcp.server.fastmcp.FastMCP`, whereas frozen stack `D-01` requires `FastMCP(stateless_http=True, json_response=True, streamable_http_path="/")`. | Active for `T-001` (`backend/requirements.txt` uses exact pins). |
+| S-02 | 2026-12-03 | Codex | Replaced the format-only `/mcp` gate with per-request MongoDB MCP key HMAC validation, live user/allow-list/Google-subject checks, audit recording, and issuance/revocation scripts on `feat/mcp-db-auth`. | T-005 implementation is locally tested only; not committed, pushed, or deployed. The stored `users` documents must be created by verified Google sign-in in T-006. |
+| S-03 | 2026-12-03 | Codex | T-005 security remediation: bound MCP bodies, validate required user schema, enforce a startup-verified unique key ID index, reject duplicate Authorization headers, and require explicit non-wildcard production hosts. The `google_sub` value is only shape/binding-checked by T-005; T-006 must populate it only after successful Google identity-token verification. | Remediation remains uncommitted and undeployed pending owner review; production host configuration has not been checked. |
