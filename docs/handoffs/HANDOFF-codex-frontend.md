@@ -2,7 +2,7 @@
 
 ## Status
 
-**LOCALLY TESTED** — the frontend skeleton is implemented and the frontend test, TypeScript, and production build checks pass. The work is ready for commit and push on `feat/frontend-skeleton`; no deployment was performed.
+**LOCALLY TESTED** — the frontend skeleton is implemented and the frontend test, TypeScript, and production build checks pass. The implementation was committed and pushed on `feat/frontend-skeleton`; no deployment was performed.
 
 ## Implemented
 
@@ -50,7 +50,7 @@ Run from `frontend/`:
 - `npm run typecheck` — passed (`tsc --noEmit`).
 - `npm run build` — passed; Vite emitted the production bundle.
 
-No lint script or lint configuration exists, so lint was not run. `git diff --check` is to be run after staging. Tests use mocked `/api/me` and logout responses; no live authentication or deployment was performed.
+No lint script or lint configuration exists, so lint was not run. `git diff --cached --check` passed before the implementation commit. Tests use mocked `/api/me` and logout responses; no live authentication or deployment was performed.
 
 ## Configuration and limitations
 
@@ -64,5 +64,7 @@ No lint script or lint configuration exists, so lint was not run. `git diff --ch
 
 - Base branch: `origin/feat/google-oauth` at `8e90e54d5d71970486dea024e2a372a25c603e01`.
 - Working branch: `feat/frontend-skeleton`.
-- Commit/push status: pending final staged review, commit, push, and remote verification.
-- Next: commit only the listed T-007 files, push `feat/frontend-skeleton`, verify its remote SHA, then hand off to the owner for review and the next task-board assignment. Do not deploy as part of T-007.
+- Implementation commit: `c33820d3a6c480f0e8ae5be24fcc3f6aa10c5fd8` (`feat(frontend): add React frontend skeleton and session UI`).
+- Push verification: `git ls-remote origin refs/heads/feat/frontend-skeleton` returned `c33820d3a6c480f0e8ae5be24fcc3f6aa10c5fd8` for the branch immediately after the implementation push.
+- The handoff verification update is a documentation-only follow-up commit on the same branch; it does not change frontend implementation files.
+- Next: hand off to the owner for review and the next task-board assignment. Do not deploy as part of T-007.
