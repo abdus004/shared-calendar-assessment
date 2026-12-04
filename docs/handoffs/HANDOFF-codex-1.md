@@ -484,3 +484,42 @@ Created:
 ### Git state
 
 Branch `feat/google-oauth`; HEAD `218fdc1df076292813cf841061709f7350cc429f`. No commit, push, merge, or deployment occurred. Production OAuth configuration/live Google verification and Atlas verification remain outstanding; no `.env` values were read.
+
+---
+
+## T-009A Google Calendar API Foundation — 2026-12-04
+
+### Status
+
+`IMPLEMENTED` and `LOCALLY TESTED` on `feat/calendar-api-foundation`. No Google account or live Calendar API was used. No push or deployment occurred.
+
+### Implementation
+
+- Added `backend/app/services/calendar_gateway.py` with `GoogleCalendarGateway.list_events(user_id, start, end)`.
+- The gateway resolves credentials only through existing `get_valid_access_token`; encrypted refresh-token storage and `invalid_grant` handling remain in the OAuth module.
+- Uses the configured `SHARED_CALENDAR_ID`, aware time bounds, Calendar v3 `events.list`, deleted-event visibility, and page-token pagination.
+- Maps unauthorized credentials to existing `ReauthRequired`; maps permission denial, unavailable calendar, transient provider/network failure, and malformed provider responses to sanitized typed errors.
+- On one API 401, conditionally expires only the access-token cache that was used, asks the existing OAuth helper to refresh, and retries once. A repeated 401 requires reauthentication.
+- Added the architecture-approved, pinned `google-api-python-client==2.203.0` dependency and mocked unit coverage.
+
+### Files
+
+- Created `backend/app/services/calendar_gateway.py`.
+- Created `backend/tests/unit/test_calendar_gateway.py`.
+- Modified `backend/requirements.txt`.
+- This handoff addendum is recorded in a follow-up documentation commit.
+
+### Verification
+
+- `backend\.venv\Scripts\python.exe -m pytest -q -rs --tb=short tests\unit\test_calendar_gateway.py` — **18 passed**. Run outside the restricted sandbox because this Windows Python build initializes asyncio using a local TCP socketpair blocked inside the sandbox; Google/OAuth network calls were mocked.
+- `backend\.venv\Scripts\python.exe -m compileall -q app tests` — passed.
+- `backend\.venv\Scripts\python.exe -m pip check` — no broken requirements.
+- `git diff --check` — passed; staged patch whitespace check also passed.
+- Full backend suite, live Google Calendar, MongoDB Atlas, and deployed API were not tested in this phase.
+
+### Git and next step
+
+- Implementation commit: `b990fb5` (`feat(calendar): add read-only Google Calendar gateway`).
+- Branch: `feat/calendar-api-foundation`; no push, merge, or deployment.
+- The pre-existing untracked `backend/.gitignore` and `docs/reviews/T-008-authentication-security-review.md` remain untouched and unstaged.
+- Exact next phase: **T-009B**, calendar CRUD integration. Do not add CRUD routes or conflict/slot integration in T-009A.
