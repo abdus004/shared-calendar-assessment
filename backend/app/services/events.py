@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time as datetime_time, timedelta
-from typing import Any, Callable
+from typing import Any, AsyncIterator, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -19,7 +20,6 @@ from app.services.conflicts import Interval, busy_from_events, find_conflicts
 from app.services import locks
 from app.services.slots import next_day_alternatives, suggest
 
-LOCK_LEASE_SECONDS = 15
 LOCK_WAIT_SECONDS = 5.0
 
 
@@ -152,6 +152,10 @@ class CalendarLockUnavailable(RuntimeError):
     """A lock collection was not supplied; mutations must fail closed."""
 
 
+class CalendarLockReleaseFailed(CalendarLockLost):
+    """The mutation scope could not verify that its owned lease was released."""
+
+
 class CalendarEventService:
     """Translate validated API requests into Google Calendar event operations."""
 
@@ -168,7 +172,7 @@ class CalendarEventService:
         monotonic_fn: Callable[[], float] = time.monotonic,
         jitter_fn: Callable[[float, float], float] = random.uniform,
         lock_wait_seconds: float = LOCK_WAIT_SECONDS,
-        lease_seconds: int = LOCK_LEASE_SECONDS,
+        lease_seconds: int | None = None,
     ) -> None:
         self._gateway = gateway
         self._settings = settings
@@ -180,7 +184,9 @@ class CalendarEventService:
         self._monotonic = monotonic_fn
         self._jitter = jitter_fn
         self._lock_wait_seconds = lock_wait_seconds
-        self._lease_seconds = lease_seconds
+        self._lease_seconds = settings.lock_lease_seconds if lease_seconds is None else lease_seconds
+        if self._lease_seconds <= 0:
+            raise ValueError("LOCK_LEASE_SECONDS must be positive")
 
     def _lock_key(self) -> str:
         calendar_id = self._settings.shared_calendar_id.strip()
@@ -203,15 +209,52 @@ class CalendarEventService:
             delay = min(self._jitter(0.1, 0.25), remaining)
             await self._sleep(delay)
 
-    def _assert_lock_active(self, key: str, owner: str) -> None:
-        if self._locks is None or not locks.extend(
+    def _assert_lock_active(
+        self, key: str, owner: str, lock_lost: asyncio.Event | None = None
+    ) -> None:
+        if (lock_lost is not None and lock_lost.is_set()) or self._locks is None or not locks.extend(
             self._locks, key, owner, self._lease_seconds, self._now_fn
         ):
+            if lock_lost is not None:
+                lock_lost.set()
             raise CalendarLockLost("calendar_lock_lost")
 
     def _release_calendar_lock(self, key: str, owner: str) -> None:
-        if self._locks is not None:
-            locks.release(self._locks, key, owner)
+        try:
+            released = self._locks is not None and locks.release(self._locks, key, owner)
+        except Exception:
+            raise CalendarLockReleaseFailed("calendar_lock_release_failed") from None
+        if not released:
+            raise CalendarLockReleaseFailed("calendar_lock_release_failed")
+
+    async def _renew_calendar_lock(self, key: str, owner: str, lock_lost: asyncio.Event) -> None:
+        interval = min(5.0, self._lease_seconds / 3)
+        try:
+            while True:
+                await asyncio.sleep(interval)
+                if self._locks is None or not locks.extend(
+                    self._locks, key, owner, self._lease_seconds, self._now_fn
+                ):
+                    lock_lost.set()
+                    return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Do not let a transient storage error silently turn an unrenewed lease into
+            # permission to continue reporting a successful mutation.
+            lock_lost.set()
+
+    @asynccontextmanager
+    async def _calendar_mutation_lock(self) -> AsyncIterator[tuple[str, str, asyncio.Event]]:
+        key, owner = await self._acquire_calendar_lock()
+        lock_lost = asyncio.Event()
+        heartbeat = asyncio.create_task(self._renew_calendar_lock(key, owner, lock_lost))
+        try:
+            yield key, owner, lock_lost
+        finally:
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
+            self._release_calendar_lock(key, owner)
 
     async def _check_conflicts(
         self,
@@ -406,8 +449,7 @@ class CalendarEventService:
 
     async def create_event(self, user: dict[str, Any], request: CreateEventRequest) -> dict[str, Any]:
         require_calendar_write_access(str(user.get("access_role", "")))
-        key, owner = await self._acquire_calendar_lock()
-        try:
+        async with self._calendar_mutation_lock() as (key, owner, lock_lost):
             candidate = Interval(request.start, request.end)
             conflicts, busy = await self._check_conflicts(user, candidate)
             if conflicts:
@@ -425,19 +467,17 @@ class CalendarEventService:
             }
             if request.description is not None:
                 body["description"] = request.description
-            self._assert_lock_active(key, owner)
+            self._assert_lock_active(key, owner, lock_lost)
             event = await self._gateway.create_event(user["_id"], body)
+            self._assert_lock_active(key, owner, lock_lost)
             self._record_event_meta(event, user)
             return self._serialize(event, user)
-        finally:
-            self._release_calendar_lock(key, owner)
 
     async def update_event(
         self, user: dict[str, Any], event_id: str, request: UpdateEventRequest
     ) -> dict[str, Any]:
         require_calendar_write_access(str(user.get("access_role", "")))
-        key, owner = await self._acquire_calendar_lock()
-        try:
+        async with self._calendar_mutation_lock() as (key, owner, lock_lost):
             existing = await self._gateway.get_event(user["_id"], event_id)
             if _is_all_day(existing):
                 raise AllDayEventNotEditable("all_day_not_editable")
@@ -474,20 +514,17 @@ class CalendarEventService:
                 "updated_at": self._now_fn().astimezone(UTC).isoformat(),
             }
             body["extendedProperties"] = {"private": private}
-            self._assert_lock_active(key, owner)
+            self._assert_lock_active(key, owner, lock_lost)
             event = await self._gateway.update_event(user["_id"], event_id, body)
+            self._assert_lock_active(key, owner, lock_lost)
             self._record_event_meta(event, user)
             return self._serialize(event, user)
-        finally:
-            self._release_calendar_lock(key, owner)
 
     async def delete_event(self, user: dict[str, Any], event_id: str) -> None:
         require_calendar_write_access(str(user.get("access_role", "")))
-        key, owner = await self._acquire_calendar_lock()
-        try:
+        async with self._calendar_mutation_lock() as (key, owner, lock_lost):
             existing = await self._gateway.get_event(user["_id"], event_id)
-            self._assert_lock_active(key, owner)
+            self._assert_lock_active(key, owner, lock_lost)
             await self._gateway.delete_event(user["_id"], event_id)
+            self._assert_lock_active(key, owner, lock_lost)
             self._record_event_meta(existing, user, deleted=True)
-        finally:
-            self._release_calendar_lock(key, owner)

@@ -146,18 +146,56 @@ def test_list_events_uses_existing_token_service_and_paginates(monkeypatch: pyte
 def test_google_client_uses_only_the_resolved_access_token(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, Any] = {}
     sentinel_service = object()
+    sentinel_http = object()
+    sentinel_authorized_http = object()
+
+    def fake_http(*, timeout: float) -> object:
+        captured["timeout"] = timeout
+        return sentinel_http
+
+    def fake_authorized_http(credentials: Any, *, http: Any) -> object:
+        captured["credentials"] = credentials
+        captured["transport"] = http
+        return sentinel_authorized_http
 
     def fake_build(service_name: str, version: str, **kwargs: Any) -> object:
         captured.update({"service_name": service_name, "version": version, **kwargs})
         return sentinel_service
 
     monkeypatch.setattr(gateway_module, "build", fake_build)
-    assert gateway_module._build_calendar_service("resolved-access-token") is sentinel_service
+    monkeypatch.setattr(gateway_module.httplib2, "Http", fake_http)
+    monkeypatch.setattr(gateway_module, "AuthorizedHttp", fake_authorized_http)
+    assert gateway_module._build_calendar_service(
+        "resolved-access-token", timeout_seconds=6.5
+    ) is sentinel_service
     assert captured["service_name"] == "calendar"
     assert captured["version"] == "v3"
     assert captured["credentials"].token == "resolved-access-token"
     assert set(captured["credentials"].scopes) == set(gateway_module.CALENDAR_SCOPES)
+    assert captured["timeout"] == 6.5
+    assert captured["transport"] is sentinel_http
+    assert captured["http"] is sentinel_authorized_http
     assert captured["cache_discovery"] is False
+
+
+def test_gateway_wires_configured_request_timeout_to_default_service_factory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, float]] = []
+
+    def fake_builder(token: str, *, timeout_seconds: float) -> object:
+        calls.append((token, timeout_seconds))
+        return object()
+
+    monkeypatch.setattr(gateway_module, "_build_calendar_service", fake_builder)
+    cfg = Settings(
+        _env_file=None,
+        shared_calendar_id="shared@example.test",
+        google_calendar_request_timeout_seconds=4.25,
+    )
+    gateway = GoogleCalendarGateway(mongomock.MongoClient().db.users, cfg)
+    gateway._service_factory("resolved-access-token")
+    assert calls == [("resolved-access-token", 4.25)]
 
 
 def test_expired_access_token_refreshes_through_existing_encrypted_oauth_storage() -> None:

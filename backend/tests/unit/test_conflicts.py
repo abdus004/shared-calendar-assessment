@@ -104,6 +104,31 @@ def test_all_day_events_use_calendar_midnight_and_exclusive_end():
     assert overlaps(busy[1], covered_day)
 
 
+@pytest.mark.parametrize(
+    ("start_date", "end_date", "expected_elapsed_hours"),
+    [
+        ("2026-03-08", "2026-03-09", 23),  # Spring-forward calendar day.
+        ("2026-11-01", "2026-11-02", 25),  # Fall-back calendar day.
+    ],
+)
+def test_all_day_event_spans_local_midnights_across_dst(
+    start_date: str, end_date: str, expected_elapsed_hours: int
+) -> None:
+    eastern = ZoneInfo("America/New_York")
+    (all_day,) = busy_from_events(
+        [{"id": "dst-all-day", "start": {"date": start_date}, "end": {"date": end_date}}],
+        eastern,
+    )
+
+    assert all_day.start == datetime.fromisoformat(f"{start_date}T00:00:00").replace(tzinfo=eastern)
+    assert all_day.end == datetime.fromisoformat(f"{end_date}T00:00:00").replace(tzinfo=eastern)
+    assert all_day.end.astimezone(UTC) - all_day.start.astimezone(UTC) == timedelta(
+        hours=expected_elapsed_hours
+    )
+    following_day = Interval(all_day.end, all_day.end + timedelta(hours=1))
+    assert not overlaps(all_day, following_day)
+
+
 def test_utc_previous_day_instant_maps_to_calendar_local_day():
     busy = busy_from_events([
         {"id": "late-utc", "start": {"dateTime": "2026-04-30T23:00:00Z"},

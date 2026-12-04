@@ -527,6 +527,23 @@ def test_provider_errors_are_sanitized_and_mutation_failures_release_the_lock() 
     assert "private-detail" not in missing.text
 
 
+def test_lock_release_failure_never_returns_success_for_provider_mutation(monkeypatch: Any) -> None:
+    import app.services.events as event_service_module
+
+    alice, _, database, gateway, _, _ = setup_workflow()
+    monkeypatch.setattr(event_service_module.locks, "release", lambda *_args, **_kwargs: False)
+
+    response = alice.post(
+        "/api/events",
+        json=create_payload("2026-01-05T09:00:00+05:30", "2026-01-05T10:00:00+05:30"),
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "calendar_lock_unavailable"}
+    assert sum(call[0] == "create" for call in gateway.calls) == 1
+    assert database.event_meta.count_documents({}) == 1
+
+
 def test_expired_calendar_lease_is_recovered_on_next_write() -> None:
     alice, _, database, _, _, _ = setup_workflow()
     database.locks.insert_one(

@@ -8,9 +8,11 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
+import httplib2
 import httpx
 from google.auth.exceptions import TransportError
 from google.oauth2.credentials import Credentials
+from google_auth_httplib2 import AuthorizedHttp
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from httplib2 import HttpLib2Error
@@ -70,9 +72,14 @@ ServiceFactory = Callable[[str], _CalendarService]
 Clock = Callable[[], datetime]
 
 
-def _build_calendar_service(access_token: str) -> _CalendarService:
+def _build_calendar_service(
+    access_token: str, *, timeout_seconds: float = 8.0
+) -> _CalendarService:
     credentials = Credentials(token=access_token, scopes=CALENDAR_SCOPES)
-    return build("calendar", "v3", credentials=credentials, cache_discovery=False)
+    # The discovery client is synchronous; a finite transport timeout bounds the worker
+    # thread's provider call while the event service renews its distributed mutation lease.
+    transport = AuthorizedHttp(credentials, http=httplib2.Http(timeout=timeout_seconds))
+    return build("calendar", "v3", http=transport, cache_discovery=False)
 
 
 def _validate_window(start: datetime, end: datetime) -> None:
@@ -112,13 +119,18 @@ class GoogleCalendarGateway:
         users: Collection,
         settings: Settings,
         *,
-        service_factory: ServiceFactory = _build_calendar_service,
+        service_factory: ServiceFactory | None = None,
         now_fn: Clock | None = None,
         token_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._users = users
         self._settings = settings
-        self._service_factory = service_factory
+        self._service_factory = service_factory or (
+            lambda token: _build_calendar_service(
+                token,
+                timeout_seconds=settings.google_calendar_request_timeout_seconds,
+            )
+        )
         self._now_fn = now_fn or (lambda: datetime.now(UTC))
         self._token_transport = token_transport
 

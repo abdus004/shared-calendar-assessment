@@ -654,3 +654,75 @@ Required local environment-variable names (values are not stored here): `T010_BA
 - Branch: `feat/engine-integration`; T-010 implementation HEAD: `18eb24ff9ef6613813e5cf9bc8001603bc641ebf`.
 - The two protected files remain untracked and untouched: `backend/.gitignore` and `docs/reviews/T-008-authentication-security-review.md`.
 - Exact next phase: **T-011**, independent review of locking and all-day logic.
+
+---
+
+# T-011 Locking and All-Day Remediation — 2026-12-04
+
+## Status
+
+`LOCALLY TESTED` on `feat/t011-locking-all-day-remediation`, based on T-010 HEAD
+`4cd6072c6904dae10c2bdd3af871667f8ea38b95`. The implementation commit is pending final Git
+verification. T-009 and T-010 history remains unchanged.
+
+## Findings and changes
+
+- **In-flight provider call / lease expiry:** confirmed. Before this remediation, the service
+  extended the lease only immediately before the Google write; the synchronous Google request ran
+  in a worker thread without a configured transport timeout. A request exceeding the remaining
+  lease could overlap a later owner's mutation. Mutations now renew their Mongo lease every third
+  of its duration (capped at five seconds) from acquisition until completion, validate ownership
+  before and after each provider mutation, and fail closed if renewal or ownership is lost. The
+  Google `httplib2` transport now has a configurable per-request timeout (default 8 seconds), which
+  must be less than the configured lease.
+- Google Calendar does not receive or enforce this application's Mongo fencing owner. The
+  heartbeat and client-side transport timeout reduce the race window, but cannot prove remote
+  fencing if a process is paused long enough to lose its lease or Google accepts a request whose
+  client times out. A post-write ownership check prevents reporting a successful result in that
+  case, but cannot roll back or prove whether Google committed the mutation. Release failure is
+  likewise surfaced as HTTP 503 even if the provider already completed; callers should reconcile
+  calendar state before retrying an outcome-unknown mutation.
+- **Lease configuration:** `LOCK_LEASE_SECONDS` is now typed, read by Settings and the event
+  service, defaults to 15, and rejects non-positive values. `GOOGLE_CALENDAR_REQUEST_TIMEOUT_SECONDS`
+  defaults to 8, rejects non-positive values, and must be lower than the lease. Both are documented
+  in `backend/.env.example`.
+- **Release:** a false owner-checked delete or storage exception raises sanitized
+  `CalendarLockReleaseFailed` (a `CalendarLockLost`), mapped by the existing router to HTTP 503
+  `calendar_lock_unavailable`; it cannot silently return the provider result as success.
+- **All-day/DST:** conversion remains calendar-zone local midnight to exclusive end-date midnight.
+  Added tests for 23-hour spring-forward and 25-hour fall-back dates in `America/New_York`. No
+  change to the approved all-day rule: PATCH remains forbidden; DELETE remains allowed.
+
+## Files changed
+
+- `backend/.env.example`
+- `backend/app/config.py`
+- `backend/app/services/calendar_gateway.py`
+- `backend/app/services/events.py`
+- `backend/tests/integration/test_calendar_workflow.py`
+- `backend/tests/unit/test_calendar_gateway.py`
+- `backend/tests/unit/test_conflicts.py`
+- `backend/tests/unit/test_events_service.py`
+- `backend/tests/unit/test_slot_config.py`
+- `docs/handoffs/HANDOFF-codex-1.md`
+
+The protected untracked `backend/.gitignore` and
+`docs/reviews/T-008-authentication-security-review.md` were not modified, staged, or deleted.
+
+## Verification
+
+From `backend/`:
+
+- Focused tests: `.\.venv\Scripts\python.exe -m pytest -q --tb=short tests\unit\test_locks.py tests\unit\test_conflicts.py tests\unit\test_slot_config.py tests\unit\test_calendar_gateway.py tests\unit\test_events_service.py tests\integration\test_calendar_workflow.py` — **93 passed**. Includes a delayed-provider competitor test and a simulated lease-loss-during-provider test.
+- Full suite: `.\.venv\Scripts\python.exe -m pytest -q -rs --tb=short` — **225 passed, 2 skipped**. Atlas lock verification skipped because `MONGODB_TEST_URI` is unset; deployed MCP live test skipped because its URL and test bearer token are unset.
+- `.\.venv\Scripts\python.exe -m compileall -q app tests` — passed.
+- `.\.venv\Scripts\python.exe -m pip check` — no broken requirements.
+- From repository root, `git diff --check` — passed (Git emitted existing LF/CRLF conversion notices only).
+- The focused event-service and full-suite commands required local Windows socket access; the sandbox-only event-service invocation stalled before producing output. The local run completed successfully. No live Atlas, Google, Vercel, or deployment test was performed.
+
+## Git and next action
+
+- Branch: `feat/t011-locking-all-day-remediation`; base T-010 HEAD:
+  `4cd6072c6904dae10c2bdd3af871667f8ea38b95`.
+- No merge or deployment. Commit/push status will be recorded after final review.
+- Exact next action: review the staged T-011 file list, commit this remediation, then push only this feature branch if the push is accepted normally.

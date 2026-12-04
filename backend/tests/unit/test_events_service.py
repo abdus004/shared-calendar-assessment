@@ -17,6 +17,7 @@ from app.services.events import (
     CalendarConflictDetected,
     CalendarLockBusy,
     CalendarLockLost,
+    CalendarLockReleaseFailed,
 )
 from app.services.events import AllDayEventNotEditable, CalendarEventService, CreateEventRequest, UpdateEventRequest
 
@@ -31,6 +32,7 @@ class FakeGateway:
         self.calls: list[tuple[str, Any, Any]] = []
         self.busy_events: list[dict[str, Any]] = []
         self.create_delay = 0.0
+        self.create_started: asyncio.Event | None = None
         self.create_error: Exception | None = None
         self.on_list: Any = None
         self.event = {
@@ -56,6 +58,8 @@ class FakeGateway:
 
     async def create_event(self, user_id: Any, body: dict[str, Any]) -> dict[str, Any]:
         self.calls.append(("create", user_id, body))
+        if self.create_started is not None:
+            self.create_started.set()
         if self.create_delay:
             await asyncio.sleep(self.create_delay)
         if self.create_error is not None:
@@ -318,6 +322,111 @@ def test_concurrent_creates_serialize_and_second_request_detects_conflict() -> N
     assert sum(call[0] == "create" for call in gateway.calls) == 1
 
 
+def test_lease_is_renewed_during_delayed_provider_write_before_competing_request() -> None:
+    client = mongomock.MongoClient(tz_aware=True)
+    gateway = FakeGateway()
+    gateway.create_delay = 1.5
+    gateway.create_started = asyncio.Event()
+    loop_started: float | None = None
+
+    def advancing_now() -> datetime:
+        nonlocal loop_started
+        loop = asyncio.get_running_loop()
+        if loop_started is None:
+            loop_started = loop.time()
+        return NOW + timedelta(seconds=loop.time() - loop_started)
+
+    service_under_test = make_service(
+        gateway,
+        client.db.locks,
+        now_fn=advancing_now,
+        lease_seconds=1,
+        lock_wait_seconds=2,
+    )
+
+    async def competing_mutations() -> list[str]:
+        async def attempt() -> str:
+            try:
+                await service_under_test.create_event(USER, new_request())
+                return "created"
+            except CalendarConflictDetected:
+                return "conflict"
+
+        first = asyncio.create_task(attempt())
+        await gateway.create_started.wait()
+        # Start the competitor after the original one-second lease would have expired.
+        await asyncio.sleep(1.1)
+        second = asyncio.create_task(attempt())
+        return await asyncio.gather(first, second)
+
+    assert sorted(run(competing_mutations())) == ["conflict", "created"]
+    assert sum(call[0] == "create" for call in gateway.calls) == 1
+    assert client.db.locks.count_documents({}) == 0
+
+
+def test_lost_heartbeat_during_provider_write_is_not_reported_as_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.services.events as event_service_module
+
+    client = mongomock.MongoClient(tz_aware=True)
+    gateway = FakeGateway()
+    gateway.create_delay = 0.5
+    original_extend = event_service_module.locks.extend
+    extend_calls = 0
+
+    def lose_lease_after_prewrite_check(*args: Any, **kwargs: Any) -> bool:
+        nonlocal extend_calls
+        extend_calls += 1
+        if extend_calls > 1:
+            return False
+        return original_extend(*args, **kwargs)
+
+    monkeypatch.setattr(event_service_module.locks, "extend", lose_lease_after_prewrite_check)
+    service_under_test = make_service(
+        gateway,
+        client.db.locks,
+        lease_seconds=1,
+    )
+
+    with pytest.raises(CalendarLockLost, match="calendar_lock_lost"):
+        run(service_under_test.create_event(USER, new_request()))
+
+    # Google may already have applied the request before lease loss is observed; callers
+    # receive an error and must reconcile rather than being told that the mutation succeeded.
+    assert len(gateway.busy_events) == 1
+    assert client.db.locks.count_documents({}) == 0
+
+
+def test_configured_lock_lease_is_used_for_acquisition(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.services.events as event_service_module
+
+    client = mongomock.MongoClient(tz_aware=True)
+    original_acquire = event_service_module.locks.acquire
+    requested_leases: list[int | float] = []
+
+    def observe_acquire(coll: Any, key: str, lease_s: int | float, now_fn: Any) -> str | None:
+        requested_leases.append(lease_s)
+        return original_acquire(coll, key, lease_s, now_fn)
+
+    monkeypatch.setattr(event_service_module.locks, "acquire", observe_acquire)
+    gateway = FakeGateway()
+    configured = Settings(
+        _env_file=None,
+        calendar_tz="Asia/Kolkata",
+        shared_calendar_id="shared@example.test",
+        lock_lease_seconds=27,
+    )
+    service_under_test = CalendarEventService(
+        gateway,
+        configured,
+        now_fn=lambda: NOW,
+        locks_collection=client.db.locks,
+    )
+    run(service_under_test.create_event(USER, new_request()))
+    assert requested_leases == [27]
+
+
 def test_expired_lock_is_reclaimed_and_released() -> None:
     client = mongomock.MongoClient(tz_aware=True)
     client.db.locks.insert_one(
@@ -372,6 +481,28 @@ def test_google_failure_does_not_record_success_and_releases_lock() -> None:
         run(service_under_test.create_event(USER, new_request()))
     assert client.db.event_meta.count_documents({}) == 0
     assert client.db.locks.count_documents({}) == 0
+
+
+@pytest.mark.parametrize("release_result", [False, RuntimeError("private release detail")])
+def test_release_failure_is_reported_as_lock_failure_without_leaking_storage_error(
+    monkeypatch: pytest.MonkeyPatch, release_result: bool | Exception
+) -> None:
+    import app.services.events as event_service_module
+
+    client = mongomock.MongoClient(tz_aware=True)
+    gateway = FakeGateway()
+    service_under_test = make_service(gateway, client.db.locks)
+
+    def failed_release(*_args: Any, **_kwargs: Any) -> bool:
+        if isinstance(release_result, Exception):
+            raise release_result
+        return release_result
+
+    monkeypatch.setattr(event_service_module.locks, "release", failed_release)
+    with pytest.raises(CalendarLockReleaseFailed, match="calendar_lock_release_failed") as raised:
+        run(service_under_test.create_event(USER, new_request()))
+    assert "private release detail" not in str(raised.value)
+    assert any(call[0] == "create" for call in gateway.calls)
 
 
 def test_slot_suggestions_use_calendar_events_and_preserve_duration_and_timezone() -> None:

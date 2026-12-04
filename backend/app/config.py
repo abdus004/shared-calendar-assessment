@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     workday_start: time = time(9, 0)
     workday_end: time = time(18, 0)
     slot_grid_minutes: int = 30
+    lock_lease_seconds: int = 15
+    google_calendar_request_timeout_seconds: float = 8.0
     # Local-only defaults. Production must set APP_ENV=production and list exact host(s).
     mcp_allowed_hosts: str | None = None
     mcp_max_request_body_bytes: int = 1_048_576
@@ -55,10 +57,28 @@ class Settings(BaseSettings):
             raise ValueError("SLOT_GRID_MINUTES must be positive")
         return value
 
+    @field_validator("lock_lease_seconds")
+    @classmethod
+    def validate_lock_lease(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("LOCK_LEASE_SECONDS must be positive")
+        return value
+
+    @field_validator("google_calendar_request_timeout_seconds")
+    @classmethod
+    def validate_calendar_request_timeout(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("GOOGLE_CALENDAR_REQUEST_TIMEOUT_SECONDS must be positive")
+        return value
+
     @model_validator(mode="after")
     def validate_workday(self) -> "Settings":
         if self.workday_end <= self.workday_start:
             raise ValueError("WORKDAY_END must be after WORKDAY_START")
+        if self.google_calendar_request_timeout_seconds >= self.lock_lease_seconds:
+            raise ValueError(
+                "GOOGLE_CALENDAR_REQUEST_TIMEOUT_SECONDS must be less than LOCK_LEASE_SECONDS"
+            )
         return self
 
     @property
