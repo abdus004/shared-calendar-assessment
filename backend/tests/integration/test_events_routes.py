@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import mongomock
@@ -175,5 +175,32 @@ def test_create_conflict_returns_contract_and_never_calls_google_create() -> Non
     assert response.status_code == 409
     assert response.json()["error"] == "conflict"
     assert response.json()["conflicts"][0]["event_id"] == "event1"
-    assert response.json()["alternatives"] == []
+    assert len(response.json()["alternatives"]) <= 3
+    assert response.json()["working_hours"]["time_zone"] == "Asia/Kolkata"
     assert not any(call[0] == "create" for call in gateway.calls)
+
+
+def test_slot_suggestion_route_returns_localized_available_slots() -> None:
+    client, gateway, _, _, _ = create_client()
+    response = client.get(
+        "/api/slots/suggest",
+        params={"date": "2026-01-05", "duration_minutes": 30, "around": "17:00"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["working_hours"] == {
+        "start": "09:00",
+        "end": "18:00",
+        "time_zone": "Asia/Kolkata",
+    }
+    assert 0 < len(payload["alternatives"]) <= 3
+    assert gateway.calls[0][0] == "list"
+    for item in payload["alternatives"]:
+        start = datetime.fromisoformat(item["start"])
+        end = datetime.fromisoformat(item["end"])
+        assert start.utcoffset().total_seconds() == 19_800
+        assert end - start == timedelta(minutes=30)
+        assert not (
+            start < datetime.fromisoformat(EVENT["end"]["dateTime"])
+            and datetime.fromisoformat(EVENT["start"]["dateTime"]) < end
+        )

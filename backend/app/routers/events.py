@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
@@ -89,13 +89,7 @@ def create_events_router(
                     "error": "conflict",
                     "message": "requested time conflicts with an existing calendar event",
                     "conflicts": conflicts,
-                    "alternatives": [],
-                    "insufficient_slots": True,
-                    "working_hours": {
-                        "start": "09:00",
-                        "end": "18:00",
-                        "time_zone": settings.calendar_tz,
-                    },
+                    **error.suggestions,
                 },
             )
         if isinstance(error, CalendarLockBusy):
@@ -129,6 +123,22 @@ def create_events_router(
         if isinstance(error, PyMongoError):
             raise HTTPException(status_code=503, detail="calendar_storage_unavailable") from None
         raise error
+
+    @router.get("/slots/suggest")
+    async def suggest_slots(
+        request: Request,
+        requested_date: date = Query(..., alias="date"),
+        duration_minutes: int = Query(..., gt=0, le=1440),
+        around: time | None = Query(default=None),
+    ) -> dict[str, Any]:
+        db, user = authenticated_context(request)
+        try:
+            return await service(db).suggest_slots(user, requested_date, duration_minutes, around)
+        except Exception as error:
+            response = api_error_response(error)
+            if response is not None:
+                return response
+            raise
 
     @router.get("/events")
     async def list_events(

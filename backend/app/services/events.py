@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import random
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time as datetime_time, timedelta
 from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -17,6 +17,7 @@ from app.security.oauth_google import require_calendar_write_access
 from app.services.calendar_gateway import CalendarEventNotFoundError, GoogleCalendarGateway
 from app.services.conflicts import Interval, busy_from_events, find_conflicts
 from app.services import locks
+from app.services.slots import next_day_alternatives, suggest
 
 LOCK_LEASE_SECONDS = 15
 LOCK_WAIT_SECONDS = 5.0
@@ -133,9 +134,10 @@ def _is_all_day(event: dict[str, Any]) -> bool:
 
 
 class CalendarConflictDetected(RuntimeError):
-    def __init__(self, conflicts: list[Interval]) -> None:
+    def __init__(self, conflicts: list[Interval], suggestions: dict[str, Any]) -> None:
         super().__init__("calendar_conflict")
         self.conflicts = conflicts
+        self.suggestions = suggestions
 
 
 class CalendarLockBusy(RuntimeError):
@@ -217,13 +219,98 @@ class CalendarEventService:
         candidate: Interval,
         *,
         exclude_event_id: str | None = None,
-    ) -> list[Interval]:
-        events = await self._gateway.list_events(user["_id"], candidate.start, candidate.end)
+    ) -> tuple[list[Interval], list[Interval]]:
+        zone = ZoneInfo(self._settings.calendar_tz)
+        local_day = candidate.start.astimezone(zone).date()
+        window_start = datetime.combine(local_day, datetime_time.min, zone)
+        window_end = datetime.combine(local_day + timedelta(days=8), datetime_time.min, zone)
+        events = await self._gateway.list_events(user["_id"], window_start, window_end)
         busy = busy_from_events(events, self._settings.calendar_tz)
         conflicts = find_conflicts(candidate, busy, exclude_event_id=exclude_event_id)
         if conflicts:
             self._record_conflict(user, conflicts)
-        return conflicts
+        return conflicts, busy
+
+    def _suggest_for_candidate(self, candidate: Interval, busy: list[Interval]) -> dict[str, Any]:
+        now = self._now_fn()
+        zone = ZoneInfo(self._settings.calendar_tz)
+        same_day = suggest(
+            candidate,
+            busy,
+            zone,
+            now,
+            work_start=self._settings.workday_start,
+            work_end=self._settings.workday_end,
+            grid_minutes=self._settings.slot_grid_minutes,
+            max_results=3,
+        )
+        alternatives = [
+            slot for slot in same_day.alternatives if not find_conflicts(slot, busy)
+        ][:3]
+        insufficient = len(alternatives) < 2
+        next_day: list[Interval] = []
+        if insufficient:
+            generated = next_day_alternatives(
+                candidate,
+                busy,
+                zone,
+                now,
+                work_start=self._settings.workday_start,
+                work_end=self._settings.workday_end,
+                grid_minutes=self._settings.slot_grid_minutes,
+                max_results=3,
+                days=7,
+            )
+            next_day = [slot for slot in generated if not find_conflicts(slot, busy)][:3]
+            if len(next_day) < 2:
+                next_day = []
+        return {
+            "alternatives": [self._slot_wire(slot) for slot in alternatives],
+            "insufficient_slots": insufficient,
+            "next_day_alternatives": [self._slot_wire(slot) for slot in next_day],
+            "working_hours": {
+                "start": self._settings.workday_start.isoformat(timespec="minutes"),
+                "end": self._settings.workday_end.isoformat(timespec="minutes"),
+                "time_zone": self._settings.calendar_tz,
+            },
+        }
+
+    @staticmethod
+    def _slot_wire(slot: Interval) -> dict[str, str]:
+        return {"start": slot.start.isoformat(), "end": slot.end.isoformat()}
+
+    async def suggest_slots(
+        self,
+        user: dict[str, Any],
+        requested_date: date,
+        duration_minutes: int,
+        around: datetime_time | None = None,
+    ) -> dict[str, Any]:
+        if duration_minutes <= 0:
+            raise ValueError("duration_minutes must be positive")
+        now = self._now_fn()
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        zone = ZoneInfo(self._settings.calendar_tz)
+        if around is not None and around.tzinfo is not None:
+            raise ValueError("around must be a local time without an offset")
+        if around is None:
+            if requested_date == now.astimezone(zone).date():
+                current = now.astimezone(zone).time().replace(tzinfo=None)
+                around = max(self._settings.workday_start, min(current, self._settings.workday_end))
+            else:
+                around = self._settings.workday_start
+        candidate_start = datetime.combine(requested_date, around, zone)
+        candidate = Interval(
+            candidate_start,
+            candidate_start + timedelta(minutes=duration_minutes),
+        )
+        local_day = requested_date
+        window_start = datetime.combine(local_day, datetime_time.min, zone)
+        window_end = datetime.combine(local_day + timedelta(days=8), datetime_time.min, zone)
+        events = await self._gateway.list_events(user["_id"], window_start, window_end)
+        busy = busy_from_events(events, self._settings.calendar_tz)
+        return self._suggest_for_candidate(candidate, busy)
 
     def _record_conflict(self, user: dict[str, Any], conflicts: list[Interval]) -> None:
         if self._conflict_logs is None:
@@ -322,9 +409,9 @@ class CalendarEventService:
         key, owner = await self._acquire_calendar_lock()
         try:
             candidate = Interval(request.start, request.end)
-            conflicts = await self._check_conflicts(user, candidate)
+            conflicts, busy = await self._check_conflicts(user, candidate)
             if conflicts:
-                raise CalendarConflictDetected(conflicts)
+                raise CalendarConflictDetected(conflicts, self._suggest_for_candidate(candidate, busy))
             private = {
                 "created_by": user["email"],
                 "updated_by": user["email"],
@@ -377,9 +464,9 @@ class CalendarEventService:
                 body["start"] = _timed_event_part(start, zone_name)
                 body["end"] = _timed_event_part(end, zone_name)
                 candidate = Interval(start, end, event_id=event_id)
-                conflicts = await self._check_conflicts(user, candidate, exclude_event_id=event_id)
+                conflicts, busy = await self._check_conflicts(user, candidate, exclude_event_id=event_id)
                 if conflicts:
-                    raise CalendarConflictDetected(conflicts)
+                    raise CalendarConflictDetected(conflicts, self._suggest_for_candidate(candidate, busy))
 
             private = {
                 **(((existing.get("extendedProperties") or {}).get("private")) or {}),

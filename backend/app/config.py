@@ -1,9 +1,10 @@
 """Application configuration loaded from environment variables."""
 
 from functools import lru_cache
+from datetime import time
 from typing import Literal
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,9 @@ class Settings(BaseSettings):
     app_env: Literal["development", "production"] = "development"
     vercel_env: str | None = None
     calendar_tz: str = "Asia/Kolkata"
+    workday_start: time = time(9, 0)
+    workday_end: time = time(18, 0)
+    slot_grid_minutes: int = 30
     # Local-only defaults. Production must set APP_ENV=production and list exact host(s).
     mcp_allowed_hosts: str | None = None
     mcp_max_request_body_bytes: int = 1_048_576
@@ -43,6 +47,19 @@ class Settings(BaseSettings):
         if value != 24:
             raise ValueError("SESSION_TTL_HOURS must be exactly 24")
         return value
+
+    @field_validator("slot_grid_minutes")
+    @classmethod
+    def validate_slot_grid(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("SLOT_GRID_MINUTES must be positive")
+        return value
+
+    @model_validator(mode="after")
+    def validate_workday(self) -> "Settings":
+        if self.workday_end <= self.workday_start:
+            raise ValueError("WORKDAY_END must be after WORKDAY_START")
+        return self
 
     @property
     def mcp_allowed_hosts_list(self) -> list[str]:

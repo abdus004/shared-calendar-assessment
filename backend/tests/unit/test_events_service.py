@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import mongomock
 import pytest
@@ -11,6 +12,7 @@ from pymongo.collection import Collection
 
 from app.config import Settings
 from app.services.calendar_gateway import CalendarEventNotFoundError, CalendarProviderUnavailableError
+from app.services.conflicts import Interval, busy_from_events, find_conflicts
 from app.services.events import (
     CalendarConflictDetected,
     CalendarLockBusy,
@@ -83,12 +85,12 @@ class FakeGateway:
         self.calls.append(("delete", user_id, event_id))
 
 
-def service(gateway: FakeGateway) -> CalendarEventService:
+def service(gateway: FakeGateway, *, now_fn: Any = lambda: NOW) -> CalendarEventService:
     lock_client = mongomock.MongoClient(tz_aware=True)
     return CalendarEventService(
         gateway,
         Settings(_env_file=None, calendar_tz="Asia/Kolkata", shared_calendar_id="shared@example.test"),
-        now_fn=lambda: NOW,
+        now_fn=now_fn,
         locks_collection=lock_client.db.locks,
         conflict_logs=lock_client.db.conflict_logs,
         event_meta=lock_client.db.event_meta,
@@ -370,3 +372,84 @@ def test_google_failure_does_not_record_success_and_releases_lock() -> None:
         run(service_under_test.create_event(USER, new_request()))
     assert client.db.event_meta.count_documents({}) == 0
     assert client.db.locks.count_documents({}) == 0
+
+
+def test_slot_suggestions_use_calendar_events_and_preserve_duration_and_timezone() -> None:
+    gateway = FakeGateway()
+    gateway.busy_events = [
+        event_interval(
+            "requested-conflict",
+            datetime(2026, 1, 5, 14, tzinfo=ZoneInfo("Asia/Kolkata")),
+            datetime(2026, 1, 5, 15, tzinfo=ZoneInfo("Asia/Kolkata")),
+        ),
+        event_interval(
+            "another-busy-slot",
+            datetime(2026, 1, 5, 13, 30, tzinfo=ZoneInfo("Asia/Kolkata")),
+            datetime(2026, 1, 5, 14, 30, tzinfo=ZoneInfo("Asia/Kolkata")),
+        ),
+    ]
+    service_under_test = service(
+        gateway,
+        now_fn=lambda: datetime(2026, 1, 5, 3, 30, tzinfo=UTC),
+    )
+    response = run(
+        service_under_test.suggest_slots(
+            USER,
+            date(2026, 1, 5),
+            60,
+            time(14, 0),
+        )
+    )
+    suggestions = response["alternatives"]
+    assert response["working_hours"] == {
+        "start": "09:00",
+        "end": "18:00",
+        "time_zone": "Asia/Kolkata",
+    }
+    assert 2 <= len(suggestions) <= 3
+    for item in suggestions:
+        start = datetime.fromisoformat(item["start"])
+        end = datetime.fromisoformat(item["end"])
+        assert end.astimezone(UTC) - start.astimezone(UTC) == timedelta(hours=1)
+        assert start.utcoffset() == timedelta(hours=5, minutes=30)
+        assert not find_conflicts(Interval(start, end), busy_from_events(gateway.busy_events, "Asia/Kolkata"))
+    window = gateway.calls[0][2]
+    assert window[0] == datetime(2026, 1, 5, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    assert window[1] == datetime(2026, 1, 13, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+
+def test_all_day_conflict_suggestions_fall_back_to_the_next_available_day() -> None:
+    gateway = FakeGateway()
+    gateway.busy_events = [
+        {"id": "blocked-day", "start": {"date": "2026-01-05"}, "end": {"date": "2026-01-06"}}
+    ]
+    response = run(
+        service(gateway).suggest_slots(
+            USER, date(2026, 1, 5), 60, time(14, 0)
+        )
+    )
+    assert response["alternatives"] == []
+    assert response["insufficient_slots"] is True
+    next_day = response["next_day_alternatives"]
+    assert len(next_day) >= 2
+    assert {datetime.fromisoformat(item["start"]).date() for item in next_day} == {date(2026, 1, 6)}
+
+
+def test_no_available_alternatives_returns_empty_lists_and_insufficient_flag() -> None:
+    gateway = FakeGateway()
+    gateway.busy_events = [
+        {
+            "id": f"blocked-{day}",
+            "start": {"date": f"2026-01-{day:02d}"},
+            "end": {"date": f"2026-01-{day + 1:02d}"},
+        }
+        for day in range(5, 13)
+    ]
+    response = run(
+        service(gateway).suggest_slots(
+            USER, date(2026, 1, 5), 60, time(14, 0)
+        )
+    )
+    assert response["alternatives"] == []
+    assert response["next_day_alternatives"] == []
+    assert response["insufficient_slots"] is True
