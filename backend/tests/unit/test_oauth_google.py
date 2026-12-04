@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import sys
+import threading
 import types
 from datetime import UTC, datetime, timedelta
 
@@ -16,6 +18,7 @@ from cryptography.fernet import Fernet
 from app.config import Settings
 from app.security import oauth_google as oauth
 from app.security.sessions import create_session, find_active_session, revoke_session, session_digest
+from app.security.user_email_index import NORMALIZED_EMAIL_FIELD, ensure_user_email_index
 
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -48,6 +51,12 @@ def verified_identity(claims: dict | None = None) -> oauth.VerifiedGoogleIdentit
         "name": "Alice Example",
     }
     return oauth.VerifiedGoogleIdentity(values, oauth._VERIFICATION_PROOF)
+
+
+def user_collection():
+    users = mongomock.MongoClient(tz_aware=True).db.users
+    ensure_user_email_index(users)
+    return users
 
 
 def test_pkce_pair_and_authorization_parameters() -> None:
@@ -152,9 +161,9 @@ def test_invalid_verified_claims_cannot_create_or_update_user(monkeypatch: pytes
     monkeypatch.setitem(sys.modules, "google.oauth2", oauth2)
     monkeypatch.setitem(sys.modules, "google.oauth2.id_token", id_token)
 
-    users = mongomock.MongoClient(tz_aware=True).db.users
+    users = user_collection()
     existing_id = users.insert_one(
-        {"email": EMAIL, "google_sub": SUB, "disabled": False, "marker": "unchanged"}
+        {"email": EMAIL, NORMALIZED_EMAIL_FIELD: EMAIL, "google_sub": SUB, "disabled": False, "marker": "unchanged"}
     ).inserted_id
     valid = {
         "iss": "https://accounts.google.com",
@@ -203,9 +212,9 @@ def test_invalid_verified_claims_cannot_create_or_update_user(monkeypatch: pytes
 
 
 def test_allowlist_rejection_cannot_create_or_update_user() -> None:
-    users = mongomock.MongoClient(tz_aware=True).db.users
+    users = user_collection()
     existing_id = users.insert_one(
-        {"email": EMAIL, "google_sub": SUB, "disabled": False, "marker": "unchanged"}
+        {"email": EMAIL, NORMALIZED_EMAIL_FIELD: EMAIL, "google_sub": SUB, "disabled": False, "marker": "unchanged"}
     ).inserted_id
     claims = {**verified_identity().claims, "email": "other@example.test"}
     with pytest.raises(PermissionError, match="allow-listed"):
@@ -250,7 +259,7 @@ def test_google_token_exchange_and_calendar_role_are_mocked() -> None:
 
 
 def test_unverified_mapping_cannot_write_google_subject() -> None:
-    users = mongomock.MongoClient(tz_aware=True).db.users
+    users = user_collection()
     with pytest.raises(ValueError, match="verified Google identity"):
         oauth.persist_verified_user(
             users,
@@ -264,7 +273,7 @@ def test_unverified_mapping_cannot_write_google_subject() -> None:
 
 
 def test_verified_identity_persists_subject_and_encrypted_tokens() -> None:
-    users = mongomock.MongoClient(tz_aware=True).db.users
+    users = user_collection()
     cfg = config()
     user = oauth.persist_verified_user(
         users,
@@ -286,9 +295,77 @@ def test_verified_identity_persists_subject_and_encrypted_tokens() -> None:
     assert stored["refresh_expires_at"] == NOW + timedelta(seconds=604800)
 
 
+@pytest.mark.parametrize(
+    ("subjects", "expected_successes", "expected_rejections"),
+    [
+        ((SUB, SUB), 2, 0),
+        ((SUB, "other-verified-subject"), 1, 1),
+    ],
+)
+def test_concurrent_first_login_is_unique_and_subject_bound(
+    subjects, expected_successes: int, expected_rejections: int
+) -> None:
+    actual_users = user_collection()
+    barrier = threading.Barrier(2)
+    local = threading.local()
+
+    class SnapshotCursor:
+        def __init__(self, records):
+            self.records = records
+
+        def limit(self, count):
+            self.records = self.records[:count]
+            return self
+
+        def __iter__(self):
+            return iter(self.records)
+
+    class RacingUsers:
+        """Make both initial normalized-email reads observe an empty collection."""
+
+        def find(self, query, *args, **kwargs):
+            cursor = actual_users.find(query, *args, **kwargs)
+            if query == {NORMALIZED_EMAIL_FIELD: EMAIL} and not getattr(local, "initial_read_done", False):
+                snapshot = list(cursor.limit(2))
+                local.initial_read_done = True
+                barrier.wait(timeout=5)
+                return SnapshotCursor(snapshot)
+            return cursor
+
+        def __getattr__(self, name):
+            return getattr(actual_users, name)
+
+    users = RacingUsers()
+    token_data = {"access_token": "race-access", "expires_in": 3600}
+
+    def login(subject: str):
+        claims = {**verified_identity().claims, "sub": subject}
+        try:
+            return oauth.persist_verified_user(
+                users,
+                verified_identity(claims),
+                token_data,
+                "writer",
+                config(),
+                now=NOW,
+            )
+        except PermissionError as error:
+            return error
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(login, subjects))
+
+    successful = [outcome for outcome in outcomes if isinstance(outcome, dict)]
+    rejected = [outcome for outcome in outcomes if isinstance(outcome, PermissionError)]
+    assert len(successful) == expected_successes
+    assert len(rejected) == expected_rejections
+    assert actual_users.count_documents({}) == 1
+    assert {outcome["_id"] for outcome in successful} == {
+        actual_users.find_one({NORMALIZED_EMAIL_FIELD: EMAIL})["_id"]
+    }
 def test_existing_user_subject_mismatch_and_allowlist_are_rejected() -> None:
-    users = mongomock.MongoClient(tz_aware=True).db.users
-    users.insert_one({"email": EMAIL, "google_sub": "other-subject", "disabled": False})
+    users = user_collection()
+    users.insert_one({"email": EMAIL, NORMALIZED_EMAIL_FIELD: EMAIL, "google_sub": "other-subject", "disabled": False})
     with pytest.raises(PermissionError, match="does not match"):
         oauth.persist_verified_user(users, verified_identity(), {"access_token": "a", "expires_in": 60}, "writer", config(), now=NOW)
     with pytest.raises(PermissionError, match="allow-listed"):
@@ -296,7 +373,7 @@ def test_existing_user_subject_mismatch_and_allowlist_are_rejected() -> None:
 
 
 def test_refresh_token_is_preserved_when_google_omits_a_new_one() -> None:
-    users = mongomock.MongoClient(tz_aware=True).db.users
+    users = user_collection()
     cfg = config()
     original = oauth.persist_verified_user(
         users,
@@ -320,7 +397,7 @@ def test_refresh_token_is_preserved_when_google_omits_a_new_one() -> None:
 
 @pytest.mark.parametrize("invalid_ttl", [0, -1, "604800", True])
 def test_invalid_refresh_expiry_does_not_receive_testing_mode_fallback(invalid_ttl) -> None:
-    users = mongomock.MongoClient(tz_aware=True).db.users
+    users = user_collection()
     with pytest.raises(oauth.OAuthRequestError, match="expiry is invalid"):
         oauth.persist_verified_user(
             users,
@@ -360,13 +437,24 @@ def test_session_cookie_value_is_not_stored_and_expiry_logout_work() -> None:
     assert find_active_session(sessions, opaque_id, now=NOW + timedelta(minutes=2)) is None
 
 
+def test_session_missing_revoked_at_is_rejected_and_not_revoked_as_active() -> None:
+    sessions = mongomock.MongoClient(tz_aware=True).db.sessions
+    opaque_id = create_session(sessions, "user-1", now=NOW)
+    record = sessions.find_one({"session_id_hash": session_digest(opaque_id)})
+    del record["revoked_at"]
+    sessions.replace_one({"_id": record["_id"]}, record)
+
+    assert find_active_session(sessions, opaque_id, now=NOW) is None
+    assert not revoke_session(sessions, opaque_id, now=NOW + timedelta(minutes=1))
+
+
 def test_session_ttl_configuration_cannot_violate_24_hour_contract() -> None:
     with pytest.raises(ValueError, match="must be exactly 24"):
         Settings(_env_file=None, session_ttl_hours=48)
 
 
 def test_refresh_uses_cached_token_when_more_than_sixty_seconds_remain() -> None:
-    users = mongomock.MongoClient(tz_aware=True).db.users
+    users = user_collection()
     cfg = config()
     user_id = users.insert_one(
         {
@@ -382,7 +470,7 @@ def test_refresh_uses_cached_token_when_more_than_sixty_seconds_remain() -> None
 
 
 def test_refresh_success_and_invalid_grant(monkeypatch: pytest.MonkeyPatch) -> None:
-    users = mongomock.MongoClient(tz_aware=True).db.users
+    users = user_collection()
     cfg = config()
     user_id = users.insert_one(
         {
@@ -439,7 +527,7 @@ def test_refresh_success_and_invalid_grant(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_expired_refresh_token_clears_cached_tokens_and_requires_reauth() -> None:
-    users = mongomock.MongoClient(tz_aware=True).db.users
+    users = user_collection()
     cfg = config()
     user_id = users.insert_one(
         {

@@ -50,7 +50,7 @@ def find_active_session(sessions: Collection, session_id: str, *, now: datetime)
     return sessions.find_one(
         {
             "session_id_hash": session_digest(session_id),
-            "revoked_at": None,
+            "revoked_at": {"$exists": True, "$eq": None},
             "expires_at": {"$gt": now.astimezone(UTC)},
         }
     )
@@ -61,7 +61,10 @@ def revoke_session(sessions: Collection, session_id: str, *, now: datetime) -> b
     if not session_id or now.tzinfo is None or now.utcoffset() is None:
         return False
     result = sessions.update_one(
-        {"session_id_hash": session_digest(session_id), "revoked_at": None},
+        {
+            "session_id_hash": session_digest(session_id),
+            "revoked_at": {"$exists": True, "$eq": None},
+        },
         {"$set": {"revoked_at": now.astimezone(UTC)}},
     )
     return result.matched_count == 1

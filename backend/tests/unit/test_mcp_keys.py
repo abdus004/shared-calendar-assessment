@@ -11,6 +11,7 @@ import pytest
 from app.config import Settings
 from app.db import MongoConfigurationError, get_database
 from app.security.crypto import PepperConfigurationError, hmac_mcp_key
+from app.security.user_email_index import NORMALIZED_EMAIL_FIELD
 from app.security.mcp_keys import (
     McpAuthUnavailable,
     McpCredentialIndexError,
@@ -122,6 +123,16 @@ def test_expired_and_revoked_credentials_are_rejected() -> None:
     database, _, issued = _database()
     database["mcp_credentials"].update_one({"key_id": KEY_ID}, {"$set": {"revoked_at": NOW}})
     assert _authenticate(database, issued.plaintext_key) is None
+
+
+def test_credential_missing_revoked_at_is_rejected_and_not_revoked_as_active() -> None:
+    database, _, issued = _database()
+    credential = database["mcp_credentials"].find_one({"key_id": KEY_ID})
+    del credential["revoked_at"]
+    database["mcp_credentials"].replace_one({"_id": credential["_id"]}, credential)
+
+    assert _authenticate(database, issued.plaintext_key) is None
+    assert not revoke_mcp_key(database["mcp_credentials"], KEY_ID, now=NOW + timedelta(minutes=1))
 
 
 @pytest.mark.parametrize(
@@ -397,6 +408,52 @@ def test_partial_unique_index_blocks_application_startup() -> None:
                 pytest.fail("application startup must reject a partial unique index")
 
     asyncio.run(scenario())
+
+
+def test_duplicate_normalized_user_emails_block_startup_without_changing_users() -> None:
+    client = mongomock.MongoClient(tz_aware=True)
+    database = client.db
+    first = database.users.insert_one(
+        {"email": "Alice@example.test", "google_sub": "subject-a", "disabled": False}
+    ).inserted_id
+    second = database.users.insert_one(
+        {"email": "alice@example.test ", "google_sub": "subject-b", "disabled": False}
+    ).inserted_id
+    service = MongoMcpAuthService(
+        Settings(_env_file=None, mcp_key_pepper=PEPPER),
+        database_provider=lambda _settings: database,
+    )
+
+    with pytest.raises(McpAuthUnavailable, match="duplicate normalized user emails"):
+        service.initialize()
+
+    first_user = database.users.find_one({"_id": first})
+    second_user = database.users.find_one({"_id": second})
+    assert NORMALIZED_EMAIL_FIELD not in first_user
+    assert NORMALIZED_EMAIL_FIELD not in second_user
+    assert database.users.count_documents({}) == 2
+
+
+def test_user_email_index_failure_blocks_auth_service_startup(monkeypatch) -> None:
+    from pymongo.errors import OperationFailure
+
+    database = mongomock.MongoClient(tz_aware=True).db
+    database.users.insert_one({"email": EMAIL, "google_sub": GOOGLE_SUB, "disabled": False})
+    original_create_index = database.users.create_index
+
+    def fail_user_email_index(keys, **kwargs):
+        if keys == [(NORMALIZED_EMAIL_FIELD, 1)]:
+            raise OperationFailure("index unavailable")
+        return original_create_index(keys, **kwargs)
+
+    monkeypatch.setattr(database.users, "create_index", fail_user_email_index)
+    service = MongoMcpAuthService(
+        Settings(_env_file=None, mcp_key_pepper=PEPPER),
+        database_provider=lambda _settings: database,
+    )
+
+    with pytest.raises(McpAuthUnavailable, match="index initialization failed"):
+        service.initialize()
 
 
 def test_revocation_requires_unique_target_and_changes_exactly_one_row() -> None:

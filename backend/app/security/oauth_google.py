@@ -12,8 +12,10 @@ from urllib.parse import quote, urlencode
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from pymongo.collection import Collection
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from app.config import Settings
+from app.security.user_email_index import NORMALIZED_EMAIL_FIELD, normalize_email as _normalize_email
 
 
 GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -58,7 +60,7 @@ def _utc_now(value: datetime) -> datetime:
 
 
 def normalize_email(email: str) -> str:
-    return email.strip().casefold()
+    return _normalize_email(email)
 
 
 def _fernet(settings: Settings) -> Fernet:
@@ -246,10 +248,8 @@ def persist_verified_user(
     if access_role not in {"owner", "writer", "reader", "freeBusyReader"}:
         raise PermissionError("shared calendar access could not be verified")
 
-    # Avoid ambiguous case-insensitive identities and never rebind an email to a new subject.
-    import re
-
-    matches = list(users.find({"email": re.compile(rf"^{re.escape(email)}$", re.IGNORECASE)}).limit(2))
+    # The unique canonical-email index makes this lookup stable under concurrent logins.
+    matches = list(users.find({NORMALIZED_EMAIL_FIELD: email}).limit(2))
     if len(matches) > 1:
         raise OAuthRequestError("user account is ambiguous")
     existing = matches[0] if matches else None
@@ -266,6 +266,7 @@ def persist_verified_user(
 
     updates: dict[str, Any] = {
         "email": email,
+        NORMALIZED_EMAIL_FIELD: email,
         "google_sub": subject,
         "disabled": False,
         "access_role": access_role,
@@ -296,17 +297,33 @@ def persist_verified_user(
         document = {**updates, "created_at": now_utc}
         try:
             result = users.insert_one(document)
-        except Exception as exc:
+        except DuplicateKeyError:
+            # A concurrent callback may have inserted this canonical email after our read.
+            # Continue only if the winner is bound to the same verified Google subject.
+            existing = users.find_one({NORMALIZED_EMAIL_FIELD: email})
+            if existing is None:
+                raise OAuthRequestError("user account changed during login") from None
+            if type(existing.get("disabled")) is not bool or existing["disabled"] is not False:
+                raise PermissionError("user account is disabled or malformed")
+            if existing.get("google_sub") != subject:
+                raise PermissionError("verified Google identity does not match existing account")
+            if not refresh_token and existing.get("refresh_token_encrypted"):
+                # This callback began as a first login but lost the insert race; preserve
+                # the winner's refresh token and needs_reauth state when Google omits one.
+                updates.pop("needs_reauth", None)
+        except PyMongoError:
             # Do not expose database details or token payloads through provider errors.
-            from pymongo.errors import PyMongoError
-
-            if isinstance(exc, PyMongoError):
-                raise OAuthRequestError("user record could not be saved") from None
-            raise
-        return {**document, "_id": result.inserted_id}
+            raise OAuthRequestError("user record could not be saved") from None
+        else:
+            return {**document, "_id": result.inserted_id}
 
     result = users.update_one(
-        {"_id": existing["_id"], "google_sub": subject, "disabled": False},
+        {
+            "_id": existing["_id"],
+            NORMALIZED_EMAIL_FIELD: email,
+            "google_sub": subject,
+            "disabled": False,
+        },
         {"$set": updates},
     )
     if result.matched_count != 1:

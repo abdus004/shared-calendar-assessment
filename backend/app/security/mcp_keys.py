@@ -17,6 +17,7 @@ from pymongo.errors import DuplicateKeyError, PyMongoError
 from app.config import Settings
 from app.db import MongoConfigurationError, get_database
 from app.security.crypto import PepperConfigurationError, hmac_mcp_key
+from app.security.user_email_index import UserEmailIndexError, ensure_user_email_index
 
 
 KEY_ID_PATTERN = re.compile(r"^[0-9a-f]{16}$")
@@ -126,7 +127,12 @@ def authenticate_mcp_bearer(
         return None
 
     expires_at = _as_utc(credential.get("expires_at"))
-    if expires_at is None or expires_at <= now_utc or credential.get("revoked_at") is not None:
+    if (
+        expires_at is None
+        or expires_at <= now_utc
+        or "revoked_at" not in credential
+        or credential["revoked_at"] is not None
+    ):
         return None
 
     user_id = credential.get("user_id")
@@ -158,7 +164,7 @@ def authenticate_mcp_bearer(
     updated = credentials.update_one(
         {
             "_id": credential["_id"],
-            "revoked_at": None,
+            "revoked_at": {"$exists": True, "$eq": None},
             "expires_at": {"$gt": now_utc},
             "key_hash": stored_hash,
         },
@@ -286,7 +292,7 @@ def revoke_mcp_key(credentials: Collection, key_id: str, *, now: datetime | None
     if matching_count == 0:
         return False
     result = credentials.update_one(
-        {"key_id": key_id, "revoked_at": None},
+        {"key_id": key_id, "revoked_at": {"$exists": True, "$eq": None}},
         {"$set": {"revoked_at": now_utc}},
     )
     return result.matched_count == 1
@@ -357,13 +363,17 @@ class MongoMcpAuthService:
             raise McpAuthUnavailable("MCP authentication database is unavailable") from exc
 
     def initialize(self) -> None:
-        """Fail application startup unless key ID uniqueness is enforced."""
+        """Fail startup unless MCP key and canonical user email uniqueness are enforced."""
         try:
-            ensure_mcp_credential_indexes(self._database()["mcp_credentials"])
+            database = self._database()
+            ensure_mcp_credential_indexes(database["mcp_credentials"])
+            ensure_user_email_index(database["users"])
         except McpCredentialIndexError as exc:
             raise McpAuthUnavailable(f"Unsafe MCP credential index: {exc}") from None
+        except UserEmailIndexError as exc:
+            raise McpAuthUnavailable(f"Unsafe user email index: {exc}") from None
         except PyMongoError:
-            raise McpAuthUnavailable("MCP credential index initialization failed") from None
+            raise McpAuthUnavailable("Authentication index initialization failed") from None
 
     def authenticate(self, authorization: str | None) -> McpPrincipal | None:
         parsed = parse_mcp_bearer(authorization)
