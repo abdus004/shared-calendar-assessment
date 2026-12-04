@@ -662,8 +662,8 @@ Required local environment-variable names (values are not stored here): `T010_BA
 ## Status
 
 `LOCALLY TESTED` on `feat/t011-locking-all-day-remediation`, based on T-010 HEAD
-`4cd6072c6904dae10c2bdd3af871667f8ea38b95`. The implementation commit is pending final Git
-verification. T-009 and T-010 history remains unchanged.
+`4cd6072c6904dae10c2bdd3af871667f8ea38b95`. Implementation commit:
+`0632c4244f82d3cd339861f3a3415bfcdc99d95f`. T-009 and T-010 history remains unchanged.
 
 ## Findings and changes
 
@@ -724,5 +724,6 @@ From `backend/`:
 
 - Branch: `feat/t011-locking-all-day-remediation`; base T-010 HEAD:
   `4cd6072c6904dae10c2bdd3af871667f8ea38b95`.
-- No merge or deployment. Commit/push status will be recorded after final review.
-- Exact next action: review the staged T-011 file list, commit this remediation, then push only this feature branch if the push is accepted normally.
+- T-011 implementation commit: `0632c4244f82d3cd339861f3a3415bfcdc99d95f`. This handoff update is a follow-up documentation change.
+- No merge or deployment. Push status will be recorded after checking whether the remote feature ref exists.
+- Exact next action: verify the remote feature branch state and push this feature branch normally if safe; do not push or merge `main`.
