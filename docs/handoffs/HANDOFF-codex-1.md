@@ -565,3 +565,42 @@ Both phases are `IMPLEMENTED` and `LOCALLY TESTED` on `feat/calendar-crud-confli
 - T-009D remains: slot suggestion route/API integration and alternatives in conflict responses.
 - Branch: `feat/calendar-crud-conflict-integration`. Implementation HEAD at handoff preparation: `2d908ae` (a documentation commit follows this handoff update).
 - `backend/.gitignore` and `docs/reviews/T-008-authentication-security-review.md` remain untracked, untouched, and unstaged.
+
+## T-009D and T-009E Addendum — 2026-12-04
+
+### Status
+
+T-009D and T-009E are implemented and locally tested on `feat/calendar-slots-integration`. Both phases have separate commits. No push, merge, deployment, or T-010 work was performed.
+
+### T-009D — Alternative slot suggestions
+
+- Added validated settings for working hours (09:00–18:00), 30-minute grid, and existing calendar timezone configuration.
+- Reused the existing `suggest`, `next_day_alternatives`, `busy_from_events`, and strict `find_conflicts` implementations.
+- Added authenticated `GET /api/slots/suggest?date=YYYY-MM-DD&duration_minutes=N[&around=HH:MM]`; it retrieves real shared-calendar events through the configured gateway, preserves duration, filters all candidates against busy intervals, and returns the existing slot response shape with working hours and insufficient/next-day fields.
+- Conflict 409 responses now include generated and checked alternatives. Cancelled and transparent events stay non-blocking; all-day events block their full date range.
+- Commit: `f12f876b76561d8837527a87ac3fcb44b3ecc109` (`feat(calendar): add alternative slot suggestions`).
+
+### T-009E — End-to-end mocked workflow coverage
+
+- Added `backend/tests/integration/test_calendar_workflow.py` with a shared thread-safe fake provider, mongomock users/sessions, and separate authenticated Alice and Bob clients.
+- Coverage includes cross-user shared visibility and attribution, protected-route rejection, reader write denial, create/read/update/delete, overlap versus back-to-back behavior, cancelled/transparent/all-day rules, self-exclusion on update, actual-availability slot checking, sanitized provider errors, lease release on failure, lease expiry recovery, active contention, lost-fence abort, and concurrent overlapping creates where only one provider write succeeds.
+- Commit: `23b649a391aa48ddf0bf86c819a1724e80eafe14` (`test(calendar): cover end-to-end shared calendar workflows`).
+
+### Verification
+
+- T-009D focused: `backend\\.venv\\Scripts\\python.exe -m pytest -q -rs --tb=short tests\\unit\\test_slot_config.py tests\\unit\\test_events_service.py tests\\integration\\test_events_routes.py tests\\unit\\test_slots.py` — **40 passed**.
+- T-009E workflow: `backend\\.venv\\Scripts\\python.exe -m pytest -q -rs --tb=short tests\\integration\\test_calendar_workflow.py` — **13 passed**.
+- T-009A through T-009E focused group (gateway, event service/routes/workflow, conflicts, slots, locks, slot config) — **93 passed**.
+- Full backend: `backend\\.venv\\Scripts\\python.exe -m pytest -q -rs --tb=short` — **203 passed, 2 skipped**. Skips: Atlas lock integration because `MONGODB_TEST_URI` is unset; live MCP because `MCP_TEST_BASE_URL` and local `MCP_TEST_BEARER_TOKEN` are unset.
+- `python -m compileall -q app tests` — passed.
+- `python -m pip check` — no broken requirements.
+- `git diff --check`, staged `git diff --cached --check`, and T-009D `git show --check` — passed.
+- An initial run of the TestClient group in the restricted Windows environment stalled before pytest output due to the known loopback socket-pair restriction. It was terminated; the same group passed outside the restriction. It is not counted as a test failure or pass.
+
+### Limitations and next step
+
+- Tests use mongomock and a fake Google Calendar provider. No live Google Calendar or Atlas verification was performed.
+- The two opt-in external integration tests remain unrun due to missing configuration.
+- Branch: `feat/calendar-slots-integration`; implementation HEAD after T-009E: `23b649a391aa48ddf0bf86c819a1724e80eafe14`. This handoff update will be a separate documentation commit.
+- `backend/.gitignore` and `docs/reviews/T-008-authentication-security-review.md` remain untracked, untouched, and unstaged.
+- Exact next phase: **T-010**.
