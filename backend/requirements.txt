@@ -9,5 +9,6 @@ pytest==9.2.0
 pymongo[srv]==4.20.2
 cryptography
 google-auth==2.63.2
+google-api-python-client==2.203.0
 tzdata
 mongomock==4.3.0
