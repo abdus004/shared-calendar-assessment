@@ -604,3 +604,53 @@ T-009D and T-009E are implemented and locally tested on `feat/calendar-slots-int
 - Branch: `feat/calendar-slots-integration`; implementation HEAD after T-009E: `23b649a391aa48ddf0bf86c819a1724e80eafe14`. This handoff update will be a separate documentation commit.
 - `backend/.gitignore` and `docs/reviews/T-008-authentication-security-review.md` remain untracked, untouched, and unstaged.
 - Exact next phase: **T-010**.
+
+## T-010 Addendum — 2026-12-04
+
+### Status
+
+T-010 is **IMPLEMENTED** and **LOCALLY TESTED** on `feat/engine-integration`. The implementation commit is `18eb24ff9ef6613813e5cf9bc8001603bc641ebf` (`test(calendar): add T-010 smoke and race checks`). T-009A through T-009E remain ancestors. No merge or deployment occurred.
+
+### Files in the T-010 implementation commit
+
+- Modified `backend/tests/integration/test_calendar_workflow.py`: added AT-02 conflict owner/range, valid alternatives, no-write and conflict-log assertions; repeated-delete 404; UTC/IST overlap and adjacency; update-to-conflict immutability; and multi-day all-day exclusive-end coverage. The fake gateway now returns not-found for repeated deletes.
+- Added `backend/tests/unit/test_t010_scripts.py`: safe config validation, URL/session non-leak behavior, timezone-aware free-slot selection, calendar-busy retry, exact lock-row query, and exact-marker-only smoke cleanup.
+- Added `scripts/_t010_support.py`, `scripts/smoke_test.py`, and `scripts/race_test.py`.
+
+### Script behavior and commands
+
+Run from the repository root using the backend virtual environment:
+
+- `backend\\.venv\\Scripts\\python.exe scripts\\smoke_test.py --confirm-live-test-target`
+- `backend\\.venv\\Scripts\\python.exe scripts\\race_test.py --confirm-live-test-target`
+
+Smoke checks `/health`, Alice and Bob `/api/me`, shared event visibility, `/api/events`, `/api/slots/suggest`, and a uniquely marked create/read/update/delete cycle. Cleanup targets only the returned event ID or an exact unique marker plus creator/time match; it verifies the event is gone. Script output omits session values and arbitrary API bodies.
+
+Race runs 20 simultaneous Alice/Bob attempts at 20 separate free 30-minute slots, retries only a `503 calendar_busy` loser, checks one 201 and one 409 identifying the winning event, checks both users see exactly one event in each slot, and checks the exact `calendar:<SHARED_CALENDAR_ID>` lock row through a primary/read-only Mongo query after each round and after cleanup. The script creates no public lock-inspection API and deletes only returned or uniquely marker-matched events.
+
+Required local environment-variable names (values are not stored here): `T010_BASE_URL`, `T010_FRONTEND_ORIGIN` (or existing `FRONTEND_ORIGIN`), `T010_ALICE_SESSION`, `T010_BOB_SESSION`; optionally `T010_SESSION_COOKIE_NAME` (or `SESSION_COOKIE_NAME`), `T010_CALENDAR_TZ` (or `CALENDAR_TZ`), and `T010_TIMEOUT_SECONDS`. Race additionally requires the explicit test URI `MONGODB_TEST_URI`, database name `T010_MONGODB_DB` (or `MONGODB_DB`), and shared calendar ID `T010_SHARED_CALENDAR_ID` (or `SHARED_CALENDAR_ID`). The URI is never read from ordinary `MONGODB_URI`. Both scripts require `--confirm-live-test-target` and HTTPS except loopback development. Use a dedicated test deployment/calendar and a test URI pointing to that deployment's database.
+
+- Help: `backend\\.venv\\Scripts\\python.exe scripts\\smoke_test.py --help` and corresponding `race_test.py --help`.
+- Without configuration, both scripts return exit code 2 and list missing variable names without connecting or making event requests.
+
+### Verification results
+
+- Focused T-010 plus workflow/routes/locks command: **35 passed, 1 skipped**. The skip is the Atlas test because `MONGODB_TEST_URI` is unset.
+- Relevant T-009A–T-010 group: **104 passed, 1 skipped** (same Atlas test).
+- Full backend: **214 passed, 2 skipped**. Skips: Atlas lock integration (`MONGODB_TEST_URI` unset), and live MCP integration (live URL/token unset).
+- Python compilation `backend\\.venv\\Scripts\\python.exe -m compileall -q app tests ..\\scripts` — passed.
+- Dependency check `backend\\.venv\\Scripts\\python.exe -m pip check` — no broken requirements.
+- Both script `--help` commands exited 0; both missing-configuration checks returned script exit 2.
+- `git diff --check` and staged `git diff --cached --check` — passed.
+
+### Unrun/live limitations
+
+- No deployment URL, Alice/Bob session values, or `MONGODB_TEST_URI` were configured in this environment. Therefore the live smoke test, all 20 live race rounds, and real Atlas verification were not run. No Google, production, or Atlas request was made. The full suite's Atlas and live MCP skips are reported above.
+- Mocked/local coverage does not establish live Google Calendar behavior, deployed permissions, or real Atlas lease behavior.
+- The live scripts are intentionally mutating and require explicit test-target confirmation; do not point them at a user's production calendar.
+
+### Git and next phase
+
+- Branch: `feat/engine-integration`; T-010 implementation HEAD: `18eb24ff9ef6613813e5cf9bc8001603bc641ebf`.
+- The two protected files remain untracked and untouched: `backend/.gitignore` and `docs/reviews/T-008-authentication-security-review.md`.
+- Exact next phase: **T-011**, independent review of locking and all-day logic.
