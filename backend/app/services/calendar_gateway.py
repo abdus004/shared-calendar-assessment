@@ -272,7 +272,10 @@ class GoogleCalendarGateway:
             if not isinstance(response, Mapping):
                 raise CalendarProviderResponseError("invalid_google_calendar_response")
             page_items = response.get("items", [])
-            if not isinstance(page_items, list) or any(not isinstance(item, Mapping) for item in page_items):
+            if not isinstance(page_items, list) or any(
+                not isinstance(item, Mapping) or not isinstance(item.get("id"), str)
+                for item in page_items
+            ):
                 raise CalendarProviderResponseError("invalid_google_calendar_response")
             events.extend(dict(item) for item in page_items)
 

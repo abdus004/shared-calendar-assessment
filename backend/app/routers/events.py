@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from pymongo.errors import PyMongoError
 
 from app.config import Settings
@@ -24,7 +25,11 @@ from app.services.calendar_gateway import (
 )
 from app.services.events import (
     AllDayEventNotEditable,
+    CalendarConflictDetected,
     CalendarEventService,
+    CalendarLockBusy,
+    CalendarLockLost,
+    CalendarLockUnavailable,
     CreateEventRequest,
     UpdateEventRequest,
 )
@@ -66,9 +71,41 @@ def create_events_router(
             if gateway_factory is not None
             else GoogleCalendarGateway(db["users"], settings, now_fn=now_fn)
         )
-        return CalendarEventService(gateway, settings, now_fn=now_fn)
+        return CalendarEventService(
+            gateway,
+            settings,
+            now_fn=now_fn,
+            locks_collection=db["locks"],
+            conflict_logs=db["conflict_logs"],
+            event_meta=db["event_meta"],
+        )
 
-    def raise_api_error(error: Exception) -> None:
+    def api_error_response(error: Exception) -> JSONResponse | None:
+        if isinstance(error, CalendarConflictDetected):
+            conflicts = [CalendarEventService._conflict_detail(interval) for interval in error.conflicts]
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "conflict",
+                    "message": "requested time conflicts with an existing calendar event",
+                    "conflicts": conflicts,
+                    "alternatives": [],
+                    "insufficient_slots": True,
+                    "working_hours": {
+                        "start": "09:00",
+                        "end": "18:00",
+                        "time_zone": settings.calendar_tz,
+                    },
+                },
+            )
+        if isinstance(error, CalendarLockBusy):
+            raise HTTPException(
+                status_code=503,
+                detail="calendar_busy",
+                headers={"Retry-After": "1"},
+            ) from None
+        if isinstance(error, (CalendarLockLost, CalendarLockUnavailable)):
+            raise HTTPException(status_code=503, detail="calendar_lock_unavailable") from None
         if isinstance(error, ReauthRequired):
             raise HTTPException(status_code=401, detail="reauth_required") from None
         if isinstance(error, PermissionError):
@@ -103,7 +140,10 @@ def create_events_router(
         try:
             return await service(db).list_events(user, start, end)
         except Exception as error:
-            raise_api_error(error)
+            response = api_error_response(error)
+            if response is not None:
+                return response
+            raise
 
     @router.get("/events/{event_id}")
     async def get_event(event_id: str, request: Request) -> dict[str, Any]:
@@ -111,7 +151,10 @@ def create_events_router(
         try:
             return await service(db).get_event(user, event_id)
         except Exception as error:
-            raise_api_error(error)
+            response = api_error_response(error)
+            if response is not None:
+                return response
+            raise
 
     @router.post("/events", status_code=status.HTTP_201_CREATED)
     async def create_event(payload: CreateEventRequest, request: Request) -> dict[str, Any]:
@@ -119,7 +162,10 @@ def create_events_router(
         try:
             return await service(db).create_event(user, payload)
         except Exception as error:
-            raise_api_error(error)
+            response = api_error_response(error)
+            if response is not None:
+                return response
+            raise
 
     @router.patch("/events/{event_id}")
     async def update_event(
@@ -129,7 +175,10 @@ def create_events_router(
         try:
             return await service(db).update_event(user, event_id, payload)
         except Exception as error:
-            raise_api_error(error)
+            response = api_error_response(error)
+            if response is not None:
+                return response
+            raise
 
     @router.delete("/events/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def delete_event(event_id: str, request: Request) -> Response:
@@ -137,7 +186,10 @@ def create_events_router(
         try:
             await service(db).delete_event(user, event_id)
         except Exception as error:
-            raise_api_error(error)
+            response = api_error_response(error)
+            if response is not None:
+                return response
+            raise
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     return router

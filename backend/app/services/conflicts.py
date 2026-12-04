@@ -70,13 +70,15 @@ def busy_from_events(
 ) -> list[Interval]:
     """Convert Google Calendar event objects to busy intervals.
 
-    Cancelled events are ignored. All-day event end dates follow Google's exclusive
-    end-date convention and are interpreted in the calendar timezone.
+    Cancelled and transparent events are ignored. All-day event end dates follow Google's
+    exclusive end-date convention and are interpreted in the calendar timezone.
     """
     calendar_zone = _zone(calendar_tz)
     busy: list[Interval] = []
     for event in events:
         if event.get("status") == "cancelled":
+            continue
+        if event.get("transparency") == "transparent":
             continue
         start_data = event.get("start") or {}
         end_data = event.get("end") or {}

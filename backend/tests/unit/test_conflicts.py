@@ -73,6 +73,15 @@ def test_busy_events_drop_cancelled_and_convert_timed_instants():
     assert busy[0].event_id == "timed"
 
 
+def test_transparent_events_do_not_block_availability():
+    events = [
+        {"id": "busy", "start": {"dateTime": "2026-05-01T14:00:00+05:30"}, "end": {"dateTime": "2026-05-01T15:00:00+05:30"}},
+        {"id": "free", "transparency": "transparent", "start": {"dateTime": "2026-05-01T14:00:00+05:30"}, "end": {"dateTime": "2026-05-01T15:00:00+05:30"}},
+    ]
+    busy = busy_from_events(events, "Asia/Kolkata")
+    assert [interval.event_id for interval in busy] == ["busy"]
+
+
 def test_timed_event_with_timezone_name_converts_naive_local_values():
     busy = busy_from_events([
         {"id": "local", "start": {"dateTime": "2026-05-01T14:00:00", "timeZone": "Asia/Kolkata"},

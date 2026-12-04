@@ -98,6 +98,11 @@ def test_event_routes_require_server_side_session_and_ignore_identity_headers() 
     client.cookies.clear()
     response = client.get("/api/events", params={"start": NOW.isoformat(), "end": "2026-01-06T00:00:00Z"}, headers={"X-User": "user-123"})
     assert response.status_code == 401
+    mcp_key_response = client.get(
+        "/api/events/event1",
+        headers={"Authorization": "Bearer mcp_test_key_secret"},
+    )
+    assert mcp_key_response.status_code == 401
     assert gateway.calls == []
 
 
@@ -109,8 +114,8 @@ def test_event_routes_use_session_user_for_reads_and_crud() -> None:
         "/api/events",
         json={
             "title": "New meeting",
-            "start": "2026-01-05T11:00:00+00:00",
-            "end": "2026-01-05T12:00:00+00:00",
+            "start": "2026-01-05T13:00:00+00:00",
+            "end": "2026-01-05T14:00:00+00:00",
             "time_zone": "Asia/Kolkata",
         },
     )
@@ -123,7 +128,9 @@ def test_event_routes_use_session_user_for_reads_and_crud() -> None:
     assert created.status_code == 201
     assert updated.status_code == 200
     assert deleted.status_code == 204
-    assert [call[0] for call in gateway.calls] == ["list", "get", "create", "get", "update", "delete"]
+    assert [call[0] for call in gateway.calls] == [
+        "list", "get", "list", "create", "get", "update", "get", "delete"
+    ]
     assert all(call[1] == "user-123" for call in gateway.calls)
 
 
@@ -131,8 +138,8 @@ def test_reader_cannot_mutate_and_validation_rejects_client_calendar_id() -> Non
     client, gateway, _, _, _ = create_client("reader")
     body = {
         "title": "New meeting",
-        "start": "2026-01-05T11:00:00+00:00",
-        "end": "2026-01-05T12:00:00+00:00",
+        "start": "2026-01-05T13:00:00+00:00",
+        "end": "2026-01-05T14:00:00+00:00",
         "time_zone": "UTC",
     }
     denied = client.post("/api/events", json=body)
@@ -152,3 +159,21 @@ def test_provider_permission_error_is_sanitized_as_forbidden() -> None:
     assert response.status_code == 403
     assert response.json() == {"detail": "forbidden"}
     assert "private-provider-detail" not in response.text
+
+
+def test_create_conflict_returns_contract_and_never_calls_google_create() -> None:
+    client, gateway, _, _, _ = create_client()
+    response = client.post(
+        "/api/events",
+        json={
+            "title": "Overlapping",
+            "start": "2026-01-05T11:30:00+00:00",
+            "end": "2026-01-05T11:45:00+00:00",
+            "time_zone": "UTC",
+        },
+    )
+    assert response.status_code == 409
+    assert response.json()["error"] == "conflict"
+    assert response.json()["conflicts"][0]["event_id"] == "event1"
+    assert response.json()["alternatives"] == []
+    assert not any(call[0] == "create" for call in gateway.calls)

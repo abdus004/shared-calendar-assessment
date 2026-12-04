@@ -1,20 +1,22 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import mongomock
 import pytest
 from pydantic import ValidationError
+from pymongo.collection import Collection
 
 from app.config import Settings
-from app.services.calendar_gateway import CalendarEventNotFoundError
+from app.services.calendar_gateway import CalendarEventNotFoundError, CalendarProviderUnavailableError
 from app.services.events import (
-    AllDayEventNotEditable,
-    CalendarEventService,
-    CreateEventRequest,
-    UpdateEventRequest,
+    CalendarConflictDetected,
+    CalendarLockBusy,
+    CalendarLockLost,
 )
+from app.services.events import AllDayEventNotEditable, CalendarEventService, CreateEventRequest, UpdateEventRequest
 
 NOW = datetime(2026, 1, 5, 10, tzinfo=UTC)
 USER = {"_id": "session-user", "email": "alice@example.test", "access_role": "writer"}
@@ -25,6 +27,10 @@ END = datetime(2026, 1, 5, 12, tzinfo=UTC)
 class FakeGateway:
     def __init__(self) -> None:
         self.calls: list[tuple[str, Any, Any]] = []
+        self.busy_events: list[dict[str, Any]] = []
+        self.create_delay = 0.0
+        self.create_error: Exception | None = None
+        self.on_list: Any = None
         self.event = {
             "id": "event1",
             "summary": "Existing",
@@ -36,7 +42,9 @@ class FakeGateway:
 
     async def list_events(self, user_id: Any, start: datetime, end: datetime) -> list[dict[str, Any]]:
         self.calls.append(("list", user_id, (start, end)))
-        return [self.event]
+        if self.on_list is not None:
+            self.on_list()
+        return [dict(event) for event in self.busy_events]
 
     async def get_event(self, user_id: Any, event_id: str) -> dict[str, Any]:
         self.calls.append(("get", user_id, event_id))
@@ -46,7 +54,11 @@ class FakeGateway:
 
     async def create_event(self, user_id: Any, body: dict[str, Any]) -> dict[str, Any]:
         self.calls.append(("create", user_id, body))
-        return {
+        if self.create_delay:
+            await asyncio.sleep(self.create_delay)
+        if self.create_error is not None:
+            raise self.create_error
+        created = {
             "id": "created1",
             "summary": body["summary"],
             "description": body.get("description"),
@@ -55,6 +67,8 @@ class FakeGateway:
             "extendedProperties": body.get("extendedProperties"),
             "status": "confirmed",
         }
+        self.busy_events.append(created)
+        return created
 
     async def update_event(self, user_id: Any, event_id: str, body: dict[str, Any]) -> dict[str, Any]:
         self.calls.append(("update", user_id, (event_id, body)))
@@ -70,7 +84,35 @@ class FakeGateway:
 
 
 def service(gateway: FakeGateway) -> CalendarEventService:
-    return CalendarEventService(gateway, Settings(_env_file=None, calendar_tz="Asia/Kolkata"), now_fn=lambda: NOW)
+    lock_client = mongomock.MongoClient(tz_aware=True)
+    return CalendarEventService(
+        gateway,
+        Settings(_env_file=None, calendar_tz="Asia/Kolkata", shared_calendar_id="shared@example.test"),
+        now_fn=lambda: NOW,
+        locks_collection=lock_client.db.locks,
+        conflict_logs=lock_client.db.conflict_logs,
+        event_meta=lock_client.db.event_meta,
+    )
+
+
+def make_service(
+    gateway: FakeGateway,
+    lock_collection: Collection,
+    *,
+    now_fn: Any = lambda: NOW,
+    conflict_logs: Collection | None = None,
+    event_meta: Collection | None = None,
+    **kwargs: Any,
+) -> CalendarEventService:
+    return CalendarEventService(
+        gateway,
+        Settings(_env_file=None, calendar_tz="Asia/Kolkata", shared_calendar_id="shared@example.test"),
+        now_fn=now_fn,
+        locks_collection=lock_collection,
+        conflict_logs=conflict_logs,
+        event_meta=event_meta,
+        **kwargs,
+    )
 
 
 def run(coro: Any) -> Any:
@@ -82,8 +124,8 @@ def test_create_serializes_timed_event_and_uses_session_user() -> None:
     request = CreateEventRequest(
         title="  Planning  ",
         description="Discuss schedule",
-        start=START,
-        end=END,
+        start=datetime(2026, 1, 5, 13, tzinfo=UTC),
+        end=datetime(2026, 1, 5, 14, tzinfo=UTC),
         time_zone="Asia/Kolkata",
     )
     created = run(service(gateway).create_event(USER, request))
@@ -165,3 +207,166 @@ def test_update_validation_requires_fields_and_rejects_naive_time() -> None:
         UpdateEventRequest()
     with pytest.raises(ValidationError):
         UpdateEventRequest(start=datetime(2026, 1, 5, 13))
+    with pytest.raises(ValidationError):
+        UpdateEventRequest(title=None)
+    with pytest.raises(ValidationError):
+        UpdateEventRequest(time_zone=None)
+
+
+def event_interval(
+    event_id: str,
+    start: datetime,
+    end: datetime,
+    **extra: Any,
+) -> dict[str, Any]:
+    return {
+        "id": event_id,
+        "summary": event_id,
+        "start": {"dateTime": start.isoformat()},
+        "end": {"dateTime": end.isoformat()},
+        **extra,
+    }
+
+
+def new_request(start: datetime = START, end: datetime = END) -> CreateEventRequest:
+    return CreateEventRequest(title="Candidate", start=start, end=end, time_zone="Asia/Kolkata")
+
+
+def test_overlapping_event_blocks_create_and_records_conflict() -> None:
+    client = mongomock.MongoClient(tz_aware=True)
+    gateway = FakeGateway()
+    gateway.busy_events = [event_interval("busy1", START + timedelta(minutes=15), END + timedelta(minutes=15))]
+    service_under_test = make_service(
+        gateway,
+        client.db.locks,
+        conflict_logs=client.db.conflict_logs,
+        event_meta=client.db.event_meta,
+    )
+
+    with pytest.raises(CalendarConflictDetected) as conflict:
+        run(service_under_test.create_event(USER, new_request()))
+
+    assert conflict.value.conflicts[0].event_id == "busy1"
+    assert not any(call[0] == "create" for call in gateway.calls)
+    assert client.db.conflict_logs.count_documents({}) == 1
+    assert client.db.locks.count_documents({}) == 0
+
+
+def test_back_to_back_cancelled_and_transparent_events_do_not_block_create() -> None:
+    client = mongomock.MongoClient(tz_aware=True)
+    gateway = FakeGateway()
+    gateway.busy_events = [
+        event_interval("back-to-back", START - timedelta(hours=1), START),
+        event_interval("cancelled", START, END, status="cancelled"),
+        event_interval("free", START, END, transparency="transparent"),
+    ]
+    service_under_test = make_service(gateway, client.db.locks, event_meta=client.db.event_meta)
+    result = run(service_under_test.create_event(USER, new_request()))
+    assert result["id"] == "created1"
+    assert client.db.event_meta.find_one({"_id": "created1"})["created_by"] == USER["email"]
+
+
+def test_all_day_event_blocks_its_full_calendar_date_range() -> None:
+    client = mongomock.MongoClient(tz_aware=True)
+    gateway = FakeGateway()
+    gateway.busy_events = [
+        {"id": "all-day", "start": {"date": "2026-01-05"}, "end": {"date": "2026-01-06"}}
+    ]
+    start = datetime(2026, 1, 5, 8, 30, tzinfo=UTC)
+    end = datetime(2026, 1, 5, 9, 30, tzinfo=UTC)
+    service_under_test = make_service(gateway, client.db.locks)
+    with pytest.raises(CalendarConflictDetected) as conflict:
+        run(service_under_test.create_event(USER, new_request(start, end)))
+    assert conflict.value.conflicts[0].event_id == "all-day"
+
+
+def test_update_excludes_the_event_being_edited_from_conflicts() -> None:
+    client = mongomock.MongoClient(tz_aware=True)
+    gateway = FakeGateway()
+    gateway.busy_events = [gateway.event]
+    service_under_test = make_service(gateway, client.db.locks, event_meta=client.db.event_meta)
+    updated = run(
+        service_under_test.update_event(
+            USER,
+            "event1",
+            UpdateEventRequest(start=START + timedelta(minutes=5), end=END + timedelta(minutes=5)),
+        )
+    )
+    assert updated["id"] == "event1"
+    assert any(call[0] == "update" for call in gateway.calls)
+
+
+def test_concurrent_creates_serialize_and_second_request_detects_conflict() -> None:
+    client = mongomock.MongoClient(tz_aware=True)
+    gateway = FakeGateway()
+    gateway.create_delay = 0.05
+    service_under_test = make_service(gateway, client.db.locks)
+
+    async def both() -> list[str]:
+        async def attempt() -> str:
+            try:
+                await service_under_test.create_event(USER, new_request())
+                return "created"
+            except CalendarConflictDetected:
+                return "conflict"
+
+        return await asyncio.gather(attempt(), attempt())
+
+    assert sorted(run(both())) == ["conflict", "created"]
+    assert sum(call[0] == "create" for call in gateway.calls) == 1
+
+
+def test_expired_lock_is_reclaimed_and_released() -> None:
+    client = mongomock.MongoClient(tz_aware=True)
+    client.db.locks.insert_one(
+        {"_id": "calendar:shared@example.test", "owner": "old-owner", "expires_at": NOW - timedelta(seconds=1)}
+    )
+    gateway = FakeGateway()
+    result = run(make_service(gateway, client.db.locks).create_event(USER, new_request()))
+    assert result["id"] == "created1"
+    assert client.db.locks.count_documents({}) == 0
+
+
+def test_lost_lease_aborts_before_google_write() -> None:
+    client = mongomock.MongoClient(tz_aware=True)
+    gateway = FakeGateway()
+    clock = [NOW]
+    gateway.on_list = lambda: clock.__setitem__(0, NOW + timedelta(seconds=16))
+    service_under_test = make_service(gateway, client.db.locks, now_fn=lambda: clock[0])
+    with pytest.raises(CalendarLockLost, match="calendar_lock_lost"):
+        run(service_under_test.create_event(USER, new_request()))
+    assert not any(call[0] == "create" for call in gateway.calls)
+    assert client.db.locks.count_documents({}) == 0
+
+
+def test_active_lock_contention_returns_busy_after_bounded_wait() -> None:
+    client = mongomock.MongoClient(tz_aware=True)
+    client.db.locks.insert_one(
+        {"_id": "calendar:shared@example.test", "owner": "held", "expires_at": NOW + timedelta(seconds=10)}
+    )
+    elapsed = [0.0]
+
+    async def advance(seconds: float) -> None:
+        elapsed[0] += seconds
+
+    service_under_test = make_service(
+        FakeGateway(),
+        client.db.locks,
+        lock_wait_seconds=0.2,
+        monotonic_fn=lambda: elapsed[0],
+        sleep_fn=advance,
+        jitter_fn=lambda _min, _max: 0.1,
+    )
+    with pytest.raises(CalendarLockBusy, match="calendar_busy"):
+        run(service_under_test.create_event(USER, new_request()))
+
+
+def test_google_failure_does_not_record_success_and_releases_lock() -> None:
+    client = mongomock.MongoClient(tz_aware=True)
+    gateway = FakeGateway()
+    gateway.create_error = CalendarProviderUnavailableError("google_calendar_unavailable")
+    service_under_test = make_service(gateway, client.db.locks, event_meta=client.db.event_meta)
+    with pytest.raises(CalendarProviderUnavailableError):
+        run(service_under_test.create_event(USER, new_request()))
+    assert client.db.event_meta.count_documents({}) == 0
+    assert client.db.locks.count_documents({}) == 0

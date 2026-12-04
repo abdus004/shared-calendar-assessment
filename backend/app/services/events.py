@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from typing import Any
+import asyncio
+import random
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pymongo.collection import Collection
 
 from app.config import Settings
 from app.security.oauth_google import require_calendar_write_access
 from app.services.calendar_gateway import CalendarEventNotFoundError, GoogleCalendarGateway
+from app.services.conflicts import Interval, busy_from_events, find_conflicts
+from app.services import locks
+
+LOCK_LEASE_SECONDS = 15
+LOCK_WAIT_SECONDS = 5.0
 
 
 class CreateEventRequest(BaseModel):
@@ -84,6 +93,9 @@ class UpdateEventRequest(BaseModel):
     def validate_patch(self) -> UpdateEventRequest:
         if not self.model_fields_set:
             raise ValueError("at least one field must be updated")
+        for field in ("title", "time_zone"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
         for field in ("start", "end"):
             value = getattr(self, field)
             if field in self.model_fields_set and value is None:
@@ -105,7 +117,7 @@ def _timed_value(value: Any, fallback_zone: str) -> datetime:
     else:
         raise ValueError("calendar event has invalid time data")
     if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise ValueError("calendar event time must include an offset")
+        parsed = parsed.replace(tzinfo=ZoneInfo(fallback_zone))
     return parsed
 
 
@@ -120,24 +132,172 @@ def _is_all_day(event: dict[str, Any]) -> bool:
     return "date" in start or "date" in end
 
 
+class CalendarConflictDetected(RuntimeError):
+    def __init__(self, conflicts: list[Interval]) -> None:
+        super().__init__("calendar_conflict")
+        self.conflicts = conflicts
+
+
+class CalendarLockBusy(RuntimeError):
+    """The calendar remained locked until the bounded wait elapsed."""
+
+
+class CalendarLockLost(RuntimeError):
+    """The request lost its lease before writing to Google Calendar."""
+
+
+class CalendarLockUnavailable(RuntimeError):
+    """A lock collection was not supplied; mutations must fail closed."""
+
+
 class CalendarEventService:
     """Translate validated API requests into Google Calendar event operations."""
 
-    def __init__(self, gateway: GoogleCalendarGateway, settings: Settings, *, now_fn: Any) -> None:
+    def __init__(
+        self,
+        gateway: GoogleCalendarGateway,
+        settings: Settings,
+        *,
+        now_fn: Callable[[], datetime],
+        locks_collection: Collection | None = None,
+        conflict_logs: Collection | None = None,
+        event_meta: Collection | None = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
+        monotonic_fn: Callable[[], float] = time.monotonic,
+        jitter_fn: Callable[[float, float], float] = random.uniform,
+        lock_wait_seconds: float = LOCK_WAIT_SECONDS,
+        lease_seconds: int = LOCK_LEASE_SECONDS,
+    ) -> None:
         self._gateway = gateway
         self._settings = settings
         self._now_fn = now_fn
+        self._locks = locks_collection
+        self._conflict_logs = conflict_logs
+        self._event_meta = event_meta
+        self._sleep = sleep_fn
+        self._monotonic = monotonic_fn
+        self._jitter = jitter_fn
+        self._lock_wait_seconds = lock_wait_seconds
+        self._lease_seconds = lease_seconds
+
+    def _lock_key(self) -> str:
+        calendar_id = self._settings.shared_calendar_id.strip()
+        if not calendar_id:
+            raise ValueError("SHARED_CALENDAR_ID is required")
+        return f"calendar:{calendar_id}"
+
+    async def _acquire_calendar_lock(self) -> tuple[str, str]:
+        if self._locks is None:
+            raise CalendarLockUnavailable("calendar_lock_unavailable")
+        key = self._lock_key()
+        deadline = self._monotonic() + self._lock_wait_seconds
+        while True:
+            owner = locks.acquire(self._locks, key, self._lease_seconds, self._now_fn)
+            if owner is not None:
+                return key, owner
+            remaining = deadline - self._monotonic()
+            if remaining <= 0:
+                raise CalendarLockBusy("calendar_busy")
+            delay = min(self._jitter(0.1, 0.25), remaining)
+            await self._sleep(delay)
+
+    def _assert_lock_active(self, key: str, owner: str) -> None:
+        if self._locks is None or not locks.extend(
+            self._locks, key, owner, self._lease_seconds, self._now_fn
+        ):
+            raise CalendarLockLost("calendar_lock_lost")
+
+    def _release_calendar_lock(self, key: str, owner: str) -> None:
+        if self._locks is not None:
+            locks.release(self._locks, key, owner)
+
+    async def _check_conflicts(
+        self,
+        user: dict[str, Any],
+        candidate: Interval,
+        *,
+        exclude_event_id: str | None = None,
+    ) -> list[Interval]:
+        events = await self._gateway.list_events(user["_id"], candidate.start, candidate.end)
+        busy = busy_from_events(events, self._settings.calendar_tz)
+        conflicts = find_conflicts(candidate, busy, exclude_event_id=exclude_event_id)
+        if conflicts:
+            self._record_conflict(user, conflicts)
+        return conflicts
+
+    def _record_conflict(self, user: dict[str, Any], conflicts: list[Interval]) -> None:
+        if self._conflict_logs is None:
+            return
+        records = [self._conflict_detail(interval) for interval in conflicts]
+        self._conflict_logs.insert_one(
+            {
+                "user_id": user["_id"],
+                "user_email": user["email"],
+                "time": self._now_fn(),
+                "conflicts": records,
+            }
+        )
+
+    @staticmethod
+    def _conflict_detail(interval: Interval) -> dict[str, Any]:
+        event = dict(interval.event or {})
+        creator = event.get("creator") if isinstance(event.get("creator"), dict) else {}
+        start = event.get("start") if isinstance(event.get("start"), dict) else {}
+        end = event.get("end") if isinstance(event.get("end"), dict) else {}
+        return {
+            "event_id": interval.event_id,
+            "title": event.get("summary", ""),
+            "owner_name": creator.get("displayName") or creator.get("email") or "external",
+            "owner_email": creator.get("email"),
+            "start": start.get("dateTime") or start.get("date"),
+            "end": end.get("dateTime") or end.get("date"),
+            "all_day": "date" in start or "date" in end,
+        }
+
+    def _record_event_meta(self, event: dict[str, Any], user: dict[str, Any], *, deleted: bool = False) -> None:
+        if self._event_meta is None:
+            return
+        now = self._now_fn().astimezone(UTC)
+        creator = event.get("creator") if isinstance(event.get("creator"), dict) else {}
+        extended = event.get("extendedProperties")
+        private = extended.get("private") if isinstance(extended, dict) else {}
+        private = private if isinstance(private, dict) else {}
+        created_by = creator.get("email") or private.get("created_by") or "external"
+        created_by_user_id = user["_id"] if str(created_by).casefold() == str(user["email"]).casefold() else None
+        set_values: dict[str, Any] = {
+            "calendar_id": self._settings.shared_calendar_id,
+            "updated_by": user["email"],
+            "updated_by_user_id": user["_id"],
+            "updated_at": now,
+        }
+        if deleted:
+            set_values.update({"deleted_by": user["email"], "deleted_at": now})
+        self._event_meta.update_one(
+            {"_id": event["id"]},
+            {
+                "$setOnInsert": {
+                    "created_by": created_by,
+                    "created_by_user_id": created_by_user_id,
+                    "created_at": now,
+                },
+                "$set": set_values,
+            },
+            upsert=True,
+        )
 
     def _serialize(self, event: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
-        start_data = event.get("start") or {}
-        end_data = event.get("end") or {}
-        private = ((event.get("extendedProperties") or {}).get("private") or {})
-        creator = event.get("creator") or {}
+        start_data = event.get("start") if isinstance(event.get("start"), dict) else {}
+        end_data = event.get("end") if isinstance(event.get("end"), dict) else {}
+        extended = event.get("extendedProperties")
+        private_value = extended.get("private") if isinstance(extended, dict) else None
+        private = private_value if isinstance(private_value, dict) else {}
+        creator_value = event.get("creator")
+        creator = creator_value if isinstance(creator_value, dict) else {}
         creator_email = creator.get("email")
         email = str(user.get("email", "")).casefold()
         return {
             "id": event["id"],
-            "title": event.get("summary", ""),
+            "title": event.get("summary") if isinstance(event.get("summary"), str) else "",
             "description": event.get("description"),
             "start": start_data.get("dateTime") or start_data.get("date"),
             "end": end_data.get("dateTime") or end_data.get("date"),
@@ -159,63 +319,88 @@ class CalendarEventService:
 
     async def create_event(self, user: dict[str, Any], request: CreateEventRequest) -> dict[str, Any]:
         require_calendar_write_access(str(user.get("access_role", "")))
-        zone = ZoneInfo(request.time_zone)
-        private = {
-            "created_by": user["email"],
-            "updated_by": user["email"],
-            "updated_at": self._now_fn().astimezone(UTC).isoformat(),
-        }
-        body: dict[str, Any] = {
-            "summary": request.title,
-            "start": _timed_event_part(request.start, request.time_zone),
-            "end": _timed_event_part(request.end, request.time_zone),
-            "extendedProperties": {"private": private},
-        }
-        if request.description is not None:
-            body["description"] = request.description
-        event = await self._gateway.create_event(user["_id"], body)
-        return self._serialize(event, user)
+        key, owner = await self._acquire_calendar_lock()
+        try:
+            candidate = Interval(request.start, request.end)
+            conflicts = await self._check_conflicts(user, candidate)
+            if conflicts:
+                raise CalendarConflictDetected(conflicts)
+            private = {
+                "created_by": user["email"],
+                "updated_by": user["email"],
+                "updated_at": self._now_fn().astimezone(UTC).isoformat(),
+            }
+            body: dict[str, Any] = {
+                "summary": request.title,
+                "start": _timed_event_part(request.start, request.time_zone),
+                "end": _timed_event_part(request.end, request.time_zone),
+                "extendedProperties": {"private": private},
+            }
+            if request.description is not None:
+                body["description"] = request.description
+            self._assert_lock_active(key, owner)
+            event = await self._gateway.create_event(user["_id"], body)
+            self._record_event_meta(event, user)
+            return self._serialize(event, user)
+        finally:
+            self._release_calendar_lock(key, owner)
 
     async def update_event(
         self, user: dict[str, Any], event_id: str, request: UpdateEventRequest
     ) -> dict[str, Any]:
         require_calendar_write_access(str(user.get("access_role", "")))
-        existing = await self._gateway.get_event(user["_id"], event_id)
-        if _is_all_day(existing):
-            raise AllDayEventNotEditable("all_day_not_editable")
+        key, owner = await self._acquire_calendar_lock()
+        try:
+            existing = await self._gateway.get_event(user["_id"], event_id)
+            if _is_all_day(existing):
+                raise AllDayEventNotEditable("all_day_not_editable")
 
-        updates = request.model_dump(exclude_unset=True)
-        body: dict[str, Any] = {}
-        if "title" in updates:
-            body["summary"] = updates["title"]
-        if "description" in updates:
-            body["description"] = updates["description"] or ""
-        time_fields = {"start", "end", "time_zone"}
-        if time_fields.intersection(updates):
-            start_data = existing.get("start") or {}
-            end_data = existing.get("end") or {}
-            zone_name = updates.get("time_zone") or start_data.get("timeZone") or self._settings.calendar_tz
-            try:
-                ZoneInfo(zone_name)
-                start = updates.get("start") or _timed_value(start_data.get("dateTime"), zone_name)
-                end = updates.get("end") or _timed_value(end_data.get("dateTime"), zone_name)
-            except (ZoneInfoNotFoundError, ValueError):
-                raise ValueError("calendar event has invalid time data") from None
-            if end.astimezone(UTC) <= start.astimezone(UTC):
-                raise ValueError("end must be after start")
-            body["start"] = _timed_event_part(start, zone_name)
-            body["end"] = _timed_event_part(end, zone_name)
+            updates = request.model_dump(exclude_unset=True)
+            body: dict[str, Any] = {}
+            if "title" in updates:
+                body["summary"] = updates["title"]
+            if "description" in updates:
+                body["description"] = updates["description"] or ""
+            time_fields = {"start", "end", "time_zone"}
+            if time_fields.intersection(updates):
+                start_data = existing.get("start") or {}
+                end_data = existing.get("end") or {}
+                zone_name = updates.get("time_zone") or start_data.get("timeZone") or self._settings.calendar_tz
+                try:
+                    ZoneInfo(zone_name)
+                    start = updates.get("start") or _timed_value(start_data.get("dateTime"), zone_name)
+                    end = updates.get("end") or _timed_value(end_data.get("dateTime"), zone_name)
+                except (ZoneInfoNotFoundError, ValueError):
+                    raise ValueError("calendar event has invalid time data") from None
+                if end.astimezone(UTC) <= start.astimezone(UTC):
+                    raise ValueError("end must be after start")
+                body["start"] = _timed_event_part(start, zone_name)
+                body["end"] = _timed_event_part(end, zone_name)
+                candidate = Interval(start, end, event_id=event_id)
+                conflicts = await self._check_conflicts(user, candidate, exclude_event_id=event_id)
+                if conflicts:
+                    raise CalendarConflictDetected(conflicts)
 
-        private = {
-            **(((existing.get("extendedProperties") or {}).get("private")) or {}),
-            "updated_by": user["email"],
-            "updated_at": self._now_fn().astimezone(UTC).isoformat(),
-        }
-        body["extendedProperties"] = {"private": private}
-        event = await self._gateway.update_event(user["_id"], event_id, body)
-        return self._serialize(event, user)
+            private = {
+                **(((existing.get("extendedProperties") or {}).get("private")) or {}),
+                "updated_by": user["email"],
+                "updated_at": self._now_fn().astimezone(UTC).isoformat(),
+            }
+            body["extendedProperties"] = {"private": private}
+            self._assert_lock_active(key, owner)
+            event = await self._gateway.update_event(user["_id"], event_id, body)
+            self._record_event_meta(event, user)
+            return self._serialize(event, user)
+        finally:
+            self._release_calendar_lock(key, owner)
 
     async def delete_event(self, user: dict[str, Any], event_id: str) -> None:
         require_calendar_write_access(str(user.get("access_role", "")))
-        # Preserve the deletion audit metadata for T-009C to write before removing the event.
-        await self._gateway.delete_event(user["_id"], event_id)
+        key, owner = await self._acquire_calendar_lock()
+        try:
+            existing = await self._gateway.get_event(user["_id"], event_id)
+            self._assert_lock_active(key, owner)
+            await self._gateway.delete_event(user["_id"], event_id)
+            self._record_event_meta(existing, user, deleted=True)
+        finally:
+            self._release_calendar_lock(key, owner)
