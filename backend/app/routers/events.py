@@ -13,6 +13,7 @@ from app.config import Settings
 from app.db import MongoConfigurationError, get_database
 from app.security.browser_auth import resolve_browser_user, session_cookie_name
 from app.security.oauth_google import OAuthRequestError, ReauthRequired
+from app.security.mcp_keys import McpAuthServiceProtocol, McpAuthUnavailable
 from app.services.calendar_gateway import (
     CalendarConfigurationError,
     CalendarEventNotFoundError,
@@ -43,10 +44,12 @@ def create_events_router(
     *,
     database_provider: DatabaseProvider | None = None,
     gateway_factory: GatewayFactory | None = None,
+    mcp_auth_service: McpAuthServiceProtocol | None = None,
     now_fn: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
     provide_database = database_provider or get_database
+    authenticate_mcp = mcp_auth_service
 
     def get_database_or_503() -> Any:
         try:
@@ -56,6 +59,31 @@ def create_events_router(
 
     def authenticated_context(request: Request) -> tuple[Any, dict[str, Any]]:
         db = get_database_or_503()
+        authorization_headers = request.headers.getlist("authorization")
+        if len(authorization_headers) > 1:
+            raise HTTPException(status_code=400, detail="duplicate_authorization") from None
+        if authorization_headers:
+            if authenticate_mcp is None:
+                raise HTTPException(status_code=401, detail="authentication_required")
+            try:
+                principal = authenticate_mcp.authenticate(authorization_headers[0])
+                if principal is None:
+                    raise HTTPException(status_code=401, detail="authentication_required")
+                user = db["users"].find_one({"_id": principal.user_id})
+            except (McpAuthUnavailable, PyMongoError):
+                raise HTTPException(status_code=503, detail="authentication_unavailable") from None
+            if (
+                user is None
+                or type(user.get("disabled")) is not bool
+                or user["disabled"] is not False
+                or not isinstance(user.get("email"), str)
+                or user["email"].strip().casefold() != principal.user_email.strip().casefold()
+                or not isinstance(user.get("google_sub"), str)
+                or user["google_sub"] != principal.google_sub
+            ):
+                raise HTTPException(status_code=401, detail="authentication_required")
+            return db, user
+
         session_id = request.cookies.get(session_cookie_name(settings), "")
         try:
             user = resolve_browser_user(db, session_id, settings, now=now_fn())

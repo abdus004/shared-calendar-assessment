@@ -1,5 +1,8 @@
 """FastMCP server configuration for stateless Streamable HTTP mounting."""
 
+from collections.abc import Callable
+from typing import Any
+
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
@@ -24,7 +27,11 @@ def build_transport_security(allowed_hosts: list[str]) -> TransportSecuritySetti
     )
 
 
-def create_mcp_server(settings: Settings | None = None) -> FastMCP:
+def create_mcp_server(
+    settings: Settings | None = None,
+    *,
+    backend_app_provider: Callable[[], Any] | None = None,
+) -> FastMCP:
     """Create and configure the stateless FastMCP server."""
     cfg = settings or get_settings()
     allowed_hosts = cfg.validate_mcp_host_config()
@@ -35,7 +42,7 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
         streamable_http_path="/",
         transport_security=build_transport_security(allowed_hosts),
     )
-    register_tools(server)
+    register_tools(server, cfg, backend_app_provider)
     return server
 
 
