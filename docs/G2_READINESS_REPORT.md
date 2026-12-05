@@ -64,3 +64,29 @@
    - Sign in as Alice and Bob through the deployed frontend to create verified `users` + `sessions` records.
    - Issue a test MCP key via `backend/scripts/issue_mcp_key.py` for `MCP_TEST_BEARER_TOKEN`.
    - Set `MONGODB_TEST_URI`, `MCP_TEST_BASE_URL`, `MCP_TEST_BEARER_TOKEN`, and `T010_*` locally to execute `test_locks_atlas.py`, `test_mcp_mount_live.py`, `smoke_test.py`, and `race_test.py`.
+
+## Revalidation note (2026-12-05)
+
+Current branch/HEAD: `integration/calendar-full-stack` / `400f4f006d35c1f1c0e07c1067e6dea69ec1dd5b`.
+The backend suite was rerun in the authorized normal execution environment and completed with
+**229 passed, 2 skipped** (18.23s, exit 0). The skips remain the opt-in Atlas and live MCP tests
+because test-only configuration is unavailable. `compileall` and `pip check` passed. Frontend
+Vitest passed **19/19** when run serially; typecheck and production build passed. No live Atlas,
+OAuth, Google Calendar mutation, Alice/Bob smoke or race verification occurred.
+
+The primary worktree does contain an existing `backend/.env`; only presence of variable names was
+checked and no values were displayed, copied, or modified. It lacks `APP_ENV`,
+`MCP_MAX_REQUEST_BODY_BYTES`, and `GOOGLE_CALENDAR_REQUEST_TIMEOUT_SECONDS` entries (the app may
+have development defaults), and is not present in this integration checkout. The test-specific
+`MONGODB_TEST_URI`, Alice/Bob session/target variables, and live MCP test credentials are
+unavailable. Vercel's production environment inspection showed only the names `MCP_ALLOWED_HOSTS`
+and `CALENDAR_TZ`; values were not inspected. Backend OpenAPI still exposes only `/health`; frontend
+has no deployment URL. The readiness verdict therefore remains **NOT READY**.
+
+In the restricted sandbox, Python 3.12 pytest blocked before test coroutine entry while creating
+the asyncio loopback self-pipe in `socket._fallback_socketpair`; the selector-loop attempt hit the
+same restricted loopback accept. This is an execution-environment limitation, not evidence of a
+test failure. The full suite passed outside that restriction. See
+[`G2_EXECUTION_REPORT.md`](G2_EXECUTION_REPORT.md) and
+[`FINAL_RUN_AND_RECORD_GUIDE.md`](FINAL_RUN_AND_RECORD_GUIDE.md) for exact commands and safe next
+steps.

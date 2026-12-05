@@ -71,6 +71,50 @@ Local live testing additionally requires a disposable Atlas test database and `M
 5. After configuration is reviewed, authorize the exact backend and frontend production deployment actions. No deployment has been made under this work.
 6. Sign in as both test users, issue a dedicated test MCP key, configure the Claude custom connector, and then run Atlas, live MCP, smoke, race, and acceptance workflows against only the disposable resources.
 
+## Revalidation addendum (2026-12-05)
+
+Revalidation was performed on `integration/calendar-full-stack` at
+`400f4f006d35c1f1c0e07c1067e6dea69ec1dd5b`. No application files, `.env` files, or cloud settings
+were changed.
+
+- **Backend full suite (normal execution environment):**
+  `.\.venv\Scripts\python.exe -m pytest -q -rs` from `backend/` — **229 passed, 2 skipped** in
+  18.23s, exit 0. The skipped Atlas and live MCP modules report missing `MONGODB_TEST_URI` and
+  missing `MCP_TEST_BASE_URL`/`MCP_TEST_BEARER_TOKEN`, respectively. Two dependency deprecation
+  warnings were emitted.
+- **Sandbox diagnosis:** the same backend command in the restricted Windows sandbox produced no
+  output and was interrupted. A focused verbose run with `faulthandler_timeout=5` showed the test
+  had not entered application coroutine code: Python 3.12 was blocked in
+  `socket._fallback_socketpair` while constructing the asyncio loop's self-pipe. The supported
+  Windows selector policy hit the same restricted loopback `accept` operation there. Running the
+  complete suite in the authorized normal execution environment succeeded; no test or security
+  assertion was changed.
+- **Focused engine tests in the sandbox:** `test_conflicts.py` — 16 passed; `test_slots.py` — 9
+  passed; `test_locks.py` — 5 passed. `test_events_service.py` was blocked before its first test
+  coroutine by the same asyncio socket-pair restriction; it was included in the successful full
+  normal-environment run.
+- **Python checks:** `python -m compileall -q app tests` — exit 0;
+  `python -m pip check` — `No broken requirements found`.
+- **Frontend:** serial `vitest run` — 19 passed across 4 files; `npm run typecheck` — exit 0;
+  `npm run build` — exit 0 (54 modules). One run concurrent with build/typecheck failed the
+  1-second empty-state assertion; the isolated test and subsequent serial suite passed. The
+  specific cause of that transient timeout was not established.
+- **Diff hygiene:** `git diff --check` passed before this report update. Current changes are
+  documentation-only; rerun it before committing.
+- **Live resources:** the primary worktree contains an existing ignored `backend/.env`. Only
+  variable-name presence was checked; values were not printed, copied, or modified. The integration
+  checkout has no `.env`. `MONGODB_TEST_URI`, `T010_*` sessions/target variables, and live MCP test
+  credentials are unavailable. Therefore no Atlas test, live MCP test, smoke test, race test,
+  Google API mutation, or Alice/Bob live acceptance step was run. The application `.env` is not a
+  substitute for dedicated test-only targets or sessions.
+- **Deployment:** Vercel still exposes only health on the backend alias and the frontend project
+  still has no deployed URL. No production environment values or deployments were changed.
+
+Added `docs/FINAL_RUN_AND_RECORD_GUIDE.md` with safe local and live-test commands and expanded the
+demo script with timed prompts and recording/cleanup rules. These are instructions, not live
+acceptance evidence. G2 remains **INCOMPLETE / NOT READY**, with **0/14** criteria verified
+end-to-end live.
+
 ## Next safe commands
 
 After the required local/test resources are provisioned, set values locally through a secure shell or local ignored `.env` (never in chat), then run from `backend/`:

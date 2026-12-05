@@ -75,3 +75,15 @@ The concurrency verification is a deterministic fake-gateway/API test of the exi
 - G2 documentation commit: `82c4172481cc25a7e3d5ee6efcdf4032c9511c0f` (`docs(g2): record live verification and blockers`).
 - Push/merge/deploy: none.
 - Exact next action: owner provisions a disposable shared calendar and dedicated Alice/Bob test accounts, an isolated Atlas test database, and the missing secure configuration. Then review the exact backend/frontend production deployment plan and explicitly authorize publication before live MCP, smoke, race, and G2 acceptance tests.
+
+## Final G2 execution continuation (2026-12-05)
+
+- Branch/HEAD remained `integration/calendar-full-stack` / `400f4f006d35c1f1c0e07c1067e6dea69ec1dd5b` while verification and documentation were performed. No code, secrets, environment files, or cloud settings changed.
+- Backend full suite in the authorized normal environment: `.\.venv\Scripts\python.exe -m pytest -q -rs` from `backend/` — **229 passed, 2 skipped**, exit 0, 18.23s. Atlas and live MCP skips require `MONGODB_TEST_URI` and `MCP_TEST_BASE_URL`/`MCP_TEST_BEARER_TOKEN`.
+- Backend sandbox pytest attempts stalled before the first coroutine at `socket._fallback_socketpair` during asyncio loop initialization. A faulthandler dump confirmed the call site; applying Windows SelectorEventLoop policy in-process did not resolve restricted loopback `accept`. Outside the restricted sandbox the full suite passed. This was not an application test failure.
+- Focused sandbox tests that completed: conflicts 16 passed; slots 9 passed; locks 5 passed. The event-service module was blocked in the sandbox; it is covered by the successful complete suite.
+- Python `compileall` passed; `pip check` reported no broken requirements. Frontend serial Vitest passed 19/19; typecheck and production build passed. One run concurrent with build/typecheck failed the App's 1-second empty-state assertion; isolated and serial reruns passed. The transient timeout's specific cause was not established.
+- Readiness remains **NOT READY** for live G2. The integration checkout has no `.env`; the primary worktree has an existing backend `.env` whose values were not shown, copied, or changed. Test-only Atlas URI, Alice/Bob sessions/target, and live MCP credentials are unavailable. No personal calendar events or Atlas data were read or changed.
+- Vercel backend alias health was previously observed as HTTP 200, but its OpenAPI contains only `/health`; frontend project has no deployed URL. No deployment or production setting changes occurred.
+- Added `docs/FINAL_RUN_AND_RECORD_GUIDE.md` and expanded `docs/DEMO_SCRIPT.md`; updated the G2 execution/readiness reports and README index. These provide commands and recording steps, not live acceptance evidence.
+- Next step is owner-side secure provisioning/configuration of dedicated test resources and sessions, followed by the commands in the final run guide. Only after live checks and production configuration are reviewed should an exact deployment plan be approved. No push, merge, deployment, or T-009/T-012/T-013 changes were made in this continuation.

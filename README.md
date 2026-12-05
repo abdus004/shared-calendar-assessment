@@ -84,6 +84,7 @@ shared-calendar-assessment/
 - [`docs/REPORT.md`](docs/REPORT.md) — AI Code Evaluation & Testing Report (draft skeleton)
 - [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — Safe two-project Vercel deployment preparation
 - [`docs/G2_EXECUTION_REPORT.md`](docs/G2_EXECUTION_REPORT.md) — Current local/live G2 evidence and blockers
+- [`docs/FINAL_RUN_AND_RECORD_GUIDE.md`](docs/FINAL_RUN_AND_RECORD_GUIDE.md) — Local commands, safe live-test gates, and recording checklist
 
 ## Known Limits (Per Specification)
 
