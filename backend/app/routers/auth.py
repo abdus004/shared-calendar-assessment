@@ -126,7 +126,7 @@ def create_auth_router(
             # Verifier/library/provider exception messages may contain sensitive values.
             raise HTTPException(status_code=401, detail="google_authentication_failed") from None
 
-        response = RedirectResponse(url="/", status_code=303)
+        response = RedirectResponse(url=f"{settings.frontend_origin.rstrip('/')}/", status_code=303)
         set_session_cookie(response, session_id)
         return response
 

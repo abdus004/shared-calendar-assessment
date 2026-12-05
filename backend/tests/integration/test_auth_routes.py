@@ -108,7 +108,7 @@ def test_callback_persists_only_verified_google_subject_and_sets_secure_cookie(m
                 state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
                 response = await client.get("/api/auth/google/callback", params={"code": "one-time-code", "state": state})
         assert response.status_code == 303
-        assert response.headers["location"] == "/"
+        assert response.headers["location"] == f"{cfg.frontend_origin}/"
         cookie = response.headers["set-cookie"]
         assert cookie.startswith("__Host-session=")
         assert "HttpOnly" in cookie and "Secure" in cookie
