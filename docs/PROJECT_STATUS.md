@@ -17,3 +17,7 @@
 | Security checks (`check_secrets.sh`, `check_no_chatbot.sh`) | PLANNED | Owned by Antigravity #3 (T-014). |
 | Acceptance tests (`AT-01` to `AT-13`) | WRITTEN | Checklist in `docs/ACCEPTANCE_TESTS.md`; none executed yet. |
 | AI Code Evaluation & Testing Report (`docs/REPORT.md`) | WRITTEN (skeleton) | Skeleton created in T-000; completed in T-016. |
+
+## Current integrated status — 2026-12-05
+
+The implementation through T-013 is present on `integration/calendar-full-stack` at `f27a4ec2a34cb491649e4321e63fe146ee88616d`. Backend baseline: 229 passed, 2 skipped; frontend: 19 passed; typecheck/build, compileall, and pip check were previously successful. Integrated production deployments now exist at `https://shared-calendar-backend-ten.vercel.app` and `https://shared-calendar-frontend-lovat.vercel.app`. OAuth callback routing and an authenticated browser profile were verified, but the profile's owner role is not mapped to Alice. Live G2 acceptance remains incomplete: Bob identity, disposable calendar confirmation, safe CRUD/conflict/race, isolated Atlas, authenticated MCP tool calls, and Claude connector are not verified. T-014 security checks and full final submission are not complete. See `FINAL_COMPLETION_REPORT.md` for current evidence. The implementation table above is the original bootstrap snapshot; this current status supersedes its PLANNED/WRITTEN entries.

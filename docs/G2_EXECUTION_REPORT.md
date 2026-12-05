@@ -127,3 +127,7 @@ After the required local/test resources are provisioned, set values locally thro
 ```
 
 Only run the last two commands after independently confirming the configured URL, calendar, users, and database are dedicated test resources. Review deployment changes and obtain the required explicit production authorization before publishing.
+
+## Production OAuth and deployment update — 2026-12-05
+
+The integration backend is now deployed to the existing production alias `https://shared-calendar-backend-ten.vercel.app`; frontend `https://shared-calendar-frontend-lovat.vercel.app` returns HTTP 200. OpenAPI exposes the integrated auth/event/slot routes. The production OAuth redirect and Google Cloud allowlist use the frontend callback. Browser login returned authenticated profile/calendar JSON with `owner` access; that identity is not confirmed as the dedicated Alice test user. No event mutation was performed. Unauthenticated MCP remains correctly rejected (401), but authenticated tool discovery/calls are unverified. The older readiness findings above predate this deployment and are superseded only for these verified route/config items; G2 remains blocked pending Alice/Bob identity mapping, disposable test calendar, Atlas test DB, valid MCP key, live CRUD/conflict/race evidence, and Claude connector verification. See `FINAL_COMPLETION_REPORT.md`.

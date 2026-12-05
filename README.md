@@ -2,7 +2,7 @@
 
 Take-home assessment repository for a multi-user shared Google Calendar system with cross-user conflict detection, alternative slot suggestion, a custom React frontend on Vercel, and a remote Streamable HTTP MCP server (`FastMCP`) + `SKILL.md` for Claude (`claude.ai`).
 
-> **Current verified status (2026-12-05):** Backend, frontend, T-009 through T-013 are implemented and locally tested on `integration/calendar-full-stack`. G2 live acceptance is **BLOCKED**: the existing backend deployment exposes only `/health`, production environment configuration is incomplete, and no dedicated Atlas/calendar test resources or Alice/Bob credentials are available. See [`docs/G2_READINESS_REPORT.md`](docs/G2_READINESS_REPORT.md) and [`docs/G2_EXECUTION_REPORT.md`](docs/G2_EXECUTION_REPORT.md). This project is not marked deployed or verified live.
+> **Current verified status (2026-12-05):** The integrated application is deployed at [the frontend](https://shared-calendar-frontend-lovat.vercel.app) and [the backend](https://shared-calendar-backend-ten.vercel.app). Live health/OpenAPI, frontend proxy routing, Google authorization redirect parameters, the Google Cloud callback allowlist, and an authenticated browser profile response were verified. The authenticated profile reports calendar role `owner`; it has not been confirmed as the dedicated Alice test identity. No live event CRUD, Bob session, authenticated MCP tool call, Atlas test-database run, or Claude connector call has been verified. G2 and final submission readiness remain **BLOCKED**. See [`docs/FINAL_COMPLETION_REPORT.md`](docs/FINAL_COMPLETION_REPORT.md) for evidence and the remaining owner actions.
 
 ## Authority & Specification
 
