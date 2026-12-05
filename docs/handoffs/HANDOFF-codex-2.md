@@ -24,6 +24,11 @@
 - `skill/shared-calendar/SKILL.md`
 - `docs/MCP_CONNECTOR.md` (new)
 - `docs/handoffs/HANDOFF-codex-2.md` (new)
+- `README.md`
+- `docs/G2_READINESS_REPORT.md`
+- `docs/G2_EXECUTION_REPORT.md` (new)
+- `docs/DEMO_SCRIPT.md` (new)
+- `docs/DEPLOYMENT.md` (new)
 
 No frontend source, requirements, task board, central handoff, secrets, or protected files were modified. T-012 remains in its separate worktree. The primary worktree's known untracked `backend/.gitignore` and `docs/reviews/T-008-authentication-security-review.md` and untracked `diagnose_loopback.py` remain present and untouched.
 
@@ -51,6 +56,16 @@ The integration worktree has no `backend/.env`; inspected live-test environment 
 
 G2 remains blocked on an isolated Atlas test database, dedicated disposable shared test calendar with Alice/Bob test accounts, production environment configuration, deployment of the integrated branch, and live verification. The existing backend deployment was previously verified as stale and did not expose integrated event routes; this work does not alter or deploy it. Production publishing/configuration requires separate explicit confirmation and must not target personal calendar data.
 
+## G2 execution update (2026-12-05)
+
+- Verified actual local branch `integration/calendar-full-stack`, HEAD `3e3cb74b443a308af633a8ad152bb032e8323db6`; no merge, push, or deployment performed.
+- Read-only Vercel checks: backend project exists, FastAPI preset, root `.`, Git not connected. `/health` on the project alias returned HTTP 200; `/openapi.json` exposed only `/health`. Production variable names listed were only `MCP_ALLOWED_HOSTS` and `CALENDAR_TZ`; values were not inspected.
+- Created the authorized empty Vercel project `shared-calendar-frontend` and configured root `frontend`, Vite preset, install `npm ci`, build `npm run build`, output `dist`. It is not Git-connected and has not been deployed; it has no production URL yet. No environment variables were added.
+- Environment variable presence checks showed the required local Atlas, OAuth, MCP live-test, and T-010 live-test names unset; no local `.env` files exist in this integration worktree.
+- Read-only production GETs did not access event data: backend alias `/health` returned HTTP 200 and `/openapi.json` contained only `/health`.
+- Full suite rerun: `229 passed, 2 skipped`. Atlas and live MCP tests remain skipped due to unset test variables. Frontend: 19 passed, typecheck and build passed. Smoke/race `--help` passed; both no-configuration runs exited `2` before contacting services.
+- Added [`docs/G2_EXECUTION_REPORT.md`](../G2_EXECUTION_REPORT.md), [`docs/DEMO_SCRIPT.md`](../DEMO_SCRIPT.md), and [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md); updated README and readiness report. G2 remains NOT READY / INCOMPLETE, with 0/14 criteria verified end-to-end live.
+
 The concurrency verification is a deterministic fake-gateway/API test of the existing Mongo-style lock workflow; real Atlas atomic/index behavior and Google's provider-side completion semantics remain unverified. Google Calendar does not enforce the application's Mongo fencing token.
 
 ## Git and next action
@@ -58,4 +73,4 @@ The concurrency verification is a deterministic fake-gateway/API test of the exi
 - Working branch: `integration/calendar-full-stack`.
 - Implementation commit: `10c5ae887023e63acd48f6b2468378b89920b8cc` (`feat(mcp): add authenticated calendar tools`).
 - Push/merge/deploy: none.
-- Exact next action: owner can review the local implementation commit; obtain an isolated Atlas test database, disposable shared test calendar, dedicated Alice/Bob accounts, and the missing configuration through secure channels before live G2 testing or production deployment is scheduled.
+- Exact next action: owner provisions a disposable shared calendar and dedicated Alice/Bob test accounts, an isolated Atlas test database, and the missing secure configuration. Then review the exact backend/frontend production deployment plan and explicitly authorize publication before live MCP, smoke, race, and G2 acceptance tests.

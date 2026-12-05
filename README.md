@@ -2,7 +2,7 @@
 
 Take-home assessment repository for a multi-user shared Google Calendar system with cross-user conflict detection, alternative slot suggestion, a custom React frontend on Vercel, and a remote Streamable HTTP MCP server (`FastMCP`) + `SKILL.md` for Claude (`claude.ai`).
 
-> **Current Status:** `T-000` (Repository Bootstrap). Application code is **not yet implemented** (`WRITTEN` specification only). See [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) and [`docs/TASK_BOARD.md`](docs/TASK_BOARD.md).
+> **Current verified status (2026-12-05):** Backend, frontend, T-009 through T-013 are implemented and locally tested on `integration/calendar-full-stack`. G2 live acceptance is **BLOCKED**: the existing backend deployment exposes only `/health`, production environment configuration is incomplete, and no dedicated Atlas/calendar test resources or Alice/Bob credentials are available. See [`docs/G2_READINESS_REPORT.md`](docs/G2_READINESS_REPORT.md) and [`docs/G2_EXECUTION_REPORT.md`](docs/G2_EXECUTION_REPORT.md). This project is not marked deployed or verified live.
 
 ## Authority & Specification
 
@@ -82,6 +82,8 @@ shared-calendar-assessment/
 - [`docs/ERROR_LOG.md`](docs/ERROR_LOG.md) — Append-only error and root-cause log
 - [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md) — Test execution log
 - [`docs/REPORT.md`](docs/REPORT.md) — AI Code Evaluation & Testing Report (draft skeleton)
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — Safe two-project Vercel deployment preparation
+- [`docs/G2_EXECUTION_REPORT.md`](docs/G2_EXECUTION_REPORT.md) — Current local/live G2 evidence and blockers
 
 ## Known Limits (Per Specification)
 
@@ -91,4 +93,18 @@ shared-calendar-assessment/
 
 ## Setup
 
-Environment variable templates will be populated in `backend/.env.example` and `frontend/.env.example` during `T-001` and `T-007`. Never commit `.env` files or secrets.
+Use the names and safe local defaults in [`backend/.env.example`](backend/.env.example) and [`frontend/.env.example`](frontend/.env.example). Create local `.env` files from those templates and populate credentials only in your local environment or the appropriate secure cloud dashboard. Never commit `.env` files or print their values.
+
+### Local checks
+
+From `backend/`, install [`requirements.txt`](backend/requirements.txt) in a Python 3.12 virtual environment, then run:
+
+```powershell
+python -m pytest -q -rs
+python -m compileall -q app tests
+python -m pip check
+```
+
+From `frontend/`, run `npm ci`, `npm test`, `npm run typecheck`, and `npm run build`.
+
+Live Atlas tests require a dedicated test database configured through `MONGODB_TEST_URI`. Live MCP, smoke, and race checks require their documented dedicated deployment/test-account variables. Do not run mutating scripts against personal calendars. The current G2 status and exact blockers are recorded in [`docs/G2_EXECUTION_REPORT.md`](docs/G2_EXECUTION_REPORT.md).
