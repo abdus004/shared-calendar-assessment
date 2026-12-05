@@ -14,4 +14,30 @@
 
 * { box-sizing: border-box; }
 body { min-width: 320px; min-height: 100vh; margin: 0; }
-button, a { -webkit-tap-highlight-color: transparent; }
+button, a, input, textarea { -webkit-tap-highlight-color: transparent; }
+button { cursor: pointer; }
+
+.calendar-shell { min-width: 0; }
+.calendar-shell .fc { --fc-border-color: #e5e9e5; --fc-page-bg-color: #fff; --fc-today-bg-color: #f2f7f3; --fc-neutral-bg-color: #f7f8f6; color: #172923; font-size: .875rem; }
+.calendar-shell .fc .fc-toolbar-title { font-size: 1.1rem; font-weight: 650; }
+.calendar-shell .fc .fc-button-primary { border-color: #dfe6e0; background: #fff; color: #28644e; box-shadow: none; }
+.calendar-shell .fc .fc-button-primary:hover, .calendar-shell .fc .fc-button-primary:focus { border-color: #28644e; background: #eef5f0; color: #173d30; }
+.calendar-shell .fc .fc-button-primary:not(:disabled).fc-button-active { border-color: #28644e; background: #28644e; color: #fff; }
+.calendar-shell .fc .fc-col-header-cell-cushion, .calendar-shell .fc .fc-daygrid-day-number { padding: .5rem; color: #52645a; text-decoration: none; }
+.calendar-shell .fc .fc-timegrid-slot-label { color: #69766f; font-size: .75rem; }
+.calendar-shell .fc .fc-timegrid-axis-cushion { color: #69766f; font-size: .7rem; }
+.calendar-shell .fc .fc-daygrid-day-frame { min-height: 6rem; }
+.calendar-shell .fc .fc-event { border: 0; border-radius: .45rem; cursor: pointer; padding: .15rem .3rem; }
+.calendar-shell .fc .event-mine { background: #28644e; color: white; }
+.calendar-shell .fc .event-shared { background: #4f46e5; color: white; }
+.calendar-event-content { display: flex; min-width: 0; flex-direction: column; gap: .05rem; line-height: 1.2; }
+.calendar-event-time { font-size: .68rem; font-weight: 700; }
+.calendar-event-title { overflow: hidden; font-size: .72rem; font-weight: 650; text-overflow: ellipsis; }
+.calendar-event-owner { overflow: hidden; font-size: .62rem; opacity: .88; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) {
+  .calendar-shell .fc { font-size: .75rem; }
+  .calendar-shell .fc .fc-daygrid-day-frame { min-height: 4.25rem; }
+  .calendar-shell .fc .fc-daygrid-day-number { padding: .3rem; }
+  .calendar-shell .fc .fc-toolbar-title { font-size: 1rem; }
+  .calendar-shell .fc .fc-timegrid-slot-label { font-size: .65rem; }
+}

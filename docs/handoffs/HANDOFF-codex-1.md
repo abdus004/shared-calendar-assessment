@@ -727,3 +727,19 @@ From `backend/`:
 - T-011 implementation commit: `0632c4244f82d3cd339861f3a3415bfcdc99d95f`. Handoff follow-up commit `ebac644e61578bcce618e4f083ef80bd3d0e83a2` was pushed normally to `origin/feat/t011-locking-all-day-remediation`; `git ls-remote` verified that exact SHA.
 - No merge or deployment. The protected untracked files remain intact. The current handoff update records the verified push; its commit will be the branch's next normal commit.
 - Exact next action: owner reviews the T-011 remediation branch; do not begin T-012 or merge/deploy.
+## T-012 integrated frontend handoff
+
+- Integrated T-012 frontend commits `3572c84ddd22cf32d611cffeaa8415a42587a28a` and handoff `9105deed75fec71825aa5a8ae99a5bde390644bc` into the verified T-011 backend base. T-009A–T-009E, T-010, and T-011 remain ancestors on this branch.
+- Frontend includes FullCalendar month/week/day, `Asia/Kolkata` display and entry, ownership colors, typed `/api/events` client, create/edit/delete dialog, backend conflict alternatives, polling, manual refresh, all-day read-only behavior, and reauthentication.
+- Actual backend contracts are present here: `/api/events`, `POST/PATCH/DELETE /api/events/{id}`, `/api/slots/suggest`, `/api/me`, `/api/auth/google/login`, and `/api/auth/logout`. Backend route/schema source remains from T-009; no backend behavior was changed for this merge.
+- T-012 checks before integration: `npm test -- --reporter=dot` — 19 passed; `npm run typecheck` — passed; `npm run build` — passed. Full backend verification remains to run on this integrated tree. No live calendar/Atlas/production tests run. G2 remains unverified and incomplete.
+- Integration branch: `integration/calendar-full-stack`, created from T-011 HEAD `5b6a342411afc66b9a1379b41f4e0a3cb77ac8f7`. Merge conflict in this handoff resolved by retaining the complete T-011 handoff and appending this integration section.
+- No push, deploy, or merge into `main`.
+### T-009–T-012 integration verification
+
+- The integration branch includes T-009A–T-009E, T-010, T-011, and T-012 histories. The one handoff conflict was resolved by retaining the T-011 version and appending this integration record.
+- Frontend verification on the integrated tree: `npm test -- --reporter=dot` — **19 passed**; `npm run typecheck` — **passed**; `npm run build` — **passed** (app and calendar chunks separated).
+- Backend verification on the integrated tree: `python -m pytest -q -rs --tb=short` — **225 passed, 2 skipped**; skips are real Atlas locks (`MONGODB_TEST_URI` absent) and deployed MCP (`MCP_TEST_BASE_URL`/`MCP_TEST_BEARER_TOKEN` absent). The backend command used the existing local Python 3.12 venv with approved local execution.
+- Focused backend fake-gateway integration: `python -m pytest -q -rs --tb=short tests/integration/test_calendar_workflow.py tests/integration/test_events_routes.py` — **24 passed**.
+- No live Google, Atlas, deployed API, smoke, race, or personal-calendar tests were run. Do not claim G2 complete. AT-02–AT-07b production evidence, frozen-contract/OpenAPI snapshot, and review evidence remain outstanding.
+- `docs/TASK_BOARD.md` marks T-009–T-012 implementation/review tasks done and retains G2/G3 gates; the G2 acceptance checklist remains unchecked.

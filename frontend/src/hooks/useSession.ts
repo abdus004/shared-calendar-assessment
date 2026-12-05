@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { getCurrentUser, logout } from "../lib/api";
+import { ApiError, getCurrentUser, logout } from "../lib/api";
 import type { SessionState } from "../lib/types";
 
 export function useSession() {
@@ -13,27 +13,26 @@ export function useSession() {
       const profile = await getCurrentUser();
       setSession({ status: "authenticated", profile });
     } catch (error) {
-      if (error instanceof Error && "status" in error && error.status === 401) {
-        setSession({ status: "signed-out" });
+      if (error instanceof ApiError && error.status === 401) {
+        setSession({ status: "signed-out", reauthRequired: error.detail === "reauth_required" });
       } else {
-        setSession({
-          status: "error",
-          message: error instanceof Error ? error.message : "Unable to check your session.",
-        });
+        setSession({ status: "error", message: error instanceof Error ? error.message : "Unable to check your session." });
       }
     } finally {
       setChecking(false);
     }
   }, []);
 
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  useEffect(() => { void refresh(); }, [refresh]);
 
   const signOut = useCallback(async () => {
     await logout();
     setSession({ status: "signed-out" });
   }, []);
 
-  return { session, refresh, signOut, checking };
+  const requireReauth = useCallback(() => {
+    setSession({ status: "signed-out", reauthRequired: true });
+  }, []);
+
+  return { session, refresh, signOut, checking, requireReauth };
 }

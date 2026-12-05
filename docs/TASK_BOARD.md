@@ -17,10 +17,10 @@
 | T-006 | Antigravity #1 | OAuth, sessions, `/me`, token refresh, `needs_reauth` (split in two tasks if usage is tight) | T-004 | G1 | `feat/backend-oauth` | `PLANNED` |
 | T-007 | Antigravity #2 | Frontend skeleton: Vite, `vercel.json` rewrite, sign-in, show `/me` | T-004 | G1 | `feat/frontend-skeleton` | `PLANNED` |
 | T-008 | ChatGPT | Independent review of auth, cookies, MCP keys | T-005, T-006 | G1 | N/A (review) | `PLANNED` |
-| T-009 | Antigravity #1 | `events_service`, `calendar_gateway`, routers, lock wiring, all-day, metadata, `/slots/suggest` | G1, T-002 | G2 | `feat/backend-events` | `PLANNED` |
-| T-010 | Codex #1 | Integration tests with fake gateway, `smoke_test.py`, `race_test.py` | T-009 | G2 | `feat/engine-integration` | `PLANNED` |
-| T-011 | ChatGPT | Independent review of locking and all-day logic | T-009 | G2 | N/A (review) | `PLANNED` |
-| T-012 | Antigravity #2 | Calendar UI, modal, conflict banner, polling, reauth | G2 | G3 | `feat/frontend-calendar` | `PLANNED` |
+| T-009 | Antigravity #1 | `events_service`, `calendar_gateway`, routers, lock wiring, all-day, metadata, `/slots/suggest` | G1, T-002 | G2 | `feat/calendar-slots-integration` | `DONE` |
+| T-010 | Codex #1 | Integration tests with fake gateway, `smoke_test.py`, `race_test.py` | T-009 | G2 | `feat/engine-integration` | `DONE` |
+| T-011 | ChatGPT | Independent review of locking and all-day logic | T-009 | G2 | `feat/t011-locking-all-day-remediation` | `DONE` |
+| T-012 | Codex #1 | Calendar UI, modal, conflict banner, polling, reauth | G2 | G3 | `feat/t012-calendar-frontend` | `DONE` |
 | T-013 | Codex #2 | MCP tools, instructions, `SKILL.md`, connector docs | G2 | G4 | `feat/mcp-tools-skill` | `PLANNED` |
 | T-014 | Antigravity #3 | Security pass, `check_secrets.sh`, `check_no_chatbot.sh` | G3, G4 | G5 | `feat/security-checks` | `PLANNED` |
 | T-015 | Owner | Run AT-01 to AT-13 including voice, record results | T-014 | G5 | N/A (live test) | `PLANNED` |
