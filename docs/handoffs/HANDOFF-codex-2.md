@@ -72,5 +72,6 @@ The concurrency verification is a deterministic fake-gateway/API test of the exi
 
 - Working branch: `integration/calendar-full-stack`.
 - Implementation commit: `10c5ae887023e63acd48f6b2468378b89920b8cc` (`feat(mcp): add authenticated calendar tools`).
+- G2 documentation commit: `82c4172481cc25a7e3d5ee6efcdf4032c9511c0f` (`docs(g2): record live verification and blockers`).
 - Push/merge/deploy: none.
 - Exact next action: owner provisions a disposable shared calendar and dedicated Alice/Bob test accounts, an isolated Atlas test database, and the missing secure configuration. Then review the exact backend/frontend production deployment plan and explicitly authorize publication before live MCP, smoke, race, and G2 acceptance tests.
